@@ -170,6 +170,11 @@ What the backend must get right:
   `ConnectChatTransport.live(context, region, authentication, customChatClient)`. This is web's
   `customChatClient`, and `ChatContactCredentials.participantToken` is then `null`.
 
+If your app has already started the contact, it can pass the result to the session instead:
+`session.startChat(credentials)` or `session.startVoice(credentials)`. This is web's `details` and
+`voiceDetails` given as a value. The SDK then doesn't call your `TouchpointBackend` for that start.
+See [Chat](#2-chat) and [Voice](#8-voice).
+
 #### Using Touchpoint web's endpoints
 
 The app can use the same endpoints as Touchpoint web. Set them up as
@@ -369,6 +374,22 @@ fun SupportButton(session: TouchpointSession) {
 - **`headerNotice`** is a line under the header, for words the customer must see, such as "This
   chat is recorded."
 
+**A contact your app has already started.** If your service has called `StartChatContact` already,
+pass its result to `startChat` in place of a request. This is web's `details` given as a value
+rather than a function. The SDK doesn't call your backend, and starts no new contact: it connects
+to the one you pass, keeps it for `resume`, and forgets it when it ends. `participantToken` may be
+`null` with a `customChatClient`, as on the request path. Credentials are good for one contact, so
+Restart and Start new conversation need fresh ones (or a request):
+
+```kotlin
+// The app already holds the contact's ChatContactCredentials.
+scope.launch { session.startChat(credentials) }
+
+TouchpointChatView(session, onStartConversation = {
+    session.startChat(myService.startChat())   // a new contact: fresh ChatContactCredentials
+})
+```
+
 **Customising.**
 - `TouchpointTheme` sets the colours, corner radii and font. Start from `TouchpointTheme.Light`,
   `Dark` or `system()`, and set a brand with `withAccent(color)`.
@@ -554,6 +575,16 @@ The call builds its contact request itself. To build your own, pass
 `onStartCall = { voiceSession.startVoice(request) }` instead of `displayName`. `call.start()` shows no
 system prompt: without the microphone it fails, so ask for it first, or let the call's views ask
 (`permissionPolicy`).
+
+If your service starts the call itself (`StartWebRTCContact`), pass its result to `startVoice`. This
+is web's `voiceDetails` given as a value, and the SDK doesn't call your backend. Retry and Restart
+call `onStartCall` again, and an ended call can't be rejoined, so return fresh credentials each time:
+
+```kotlin
+val call = TouchpointVoiceCall(voiceSession, voice, onStartCall = {
+    voiceSession.startVoice(myService.startVoice())   // a new contact: fresh VoiceContactCredentials
+})
+```
 
 `TouchpointVoiceMini` is the guide's voice mini on its own. Shown, it starts a call, and it takes
 the chat's place rather than sitting inside it.

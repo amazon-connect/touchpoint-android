@@ -33,6 +33,9 @@ class StubTransport : ContactTransport {
 
     @Volatile var connectCalls = 0
 
+    /** The credentials the latest connect was given. */
+    @Volatile var connectedWith: ExpiringCredentials? = null
+
     @Volatile var disconnectCalls = 0
 
     @Volatile var releaseCalls = 0
@@ -96,6 +99,7 @@ class StubTransport : ContactTransport {
 
     override suspend fun connect(credentials: ExpiringCredentials) {
         connectCalls++
+        connectedWith = credentials
         connectGate?.await()
         if (failConnects > 0) {
             failConnects--

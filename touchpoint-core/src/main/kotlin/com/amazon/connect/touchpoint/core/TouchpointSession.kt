@@ -185,8 +185,34 @@ public class TouchpointSession(
     /** Start a chat contact. Throws if a contact is already active. */
     public suspend fun startChat(request: ChatContactRequest): Unit = start(Modality.CHAT) { broker.startChatContact(request) }
 
+    /**
+     * Start a chat on a contact the host has already started: web's `details` given as a value
+     * rather than as a function. [credentials] are what `StartChatContact` returned to the host's own
+     * service, and the host's [TouchpointBackend] is not called: this creates no new contact, it joins
+     * the one supplied. [ChatContactCredentials.participantToken] may be `null` with a
+     * `customChatClient`, as on the request path.
+     *
+     * Otherwise as [startChat] with a request: the same states and errors — it throws if a contact is
+     * already active, and a token Connect no longer takes fails on connect, as a vended one would — and
+     * the credentials are kept for [resume] and forgotten when the contact ends. They are good for one
+     * contact: to start again once it has ended, pass fresh ones, or use the request overload.
+     */
+    public suspend fun startChat(credentials: ChatContactCredentials): Unit = start(Modality.CHAT) { broker.adoptChatContact(credentials) }
+
     /** Start an outbound voice contact. Throws if a contact is already active. */
     public suspend fun startVoice(request: VoiceContactRequest): Unit = start(Modality.VOICE) { broker.startVoiceContact(request) }
+
+    /**
+     * Start a call on a voice contact the host has already started: web's `voiceDetails` given as a
+     * value rather than as a function. [credentials] are what `StartWebRTCContact` returned to the
+     * host's own service, and the host's [TouchpointBackend] is not called: this creates no new
+     * contact, it joins the meeting supplied.
+     *
+     * Otherwise as [startVoice] with a request: the same states and errors — it throws if a contact is
+     * already active. A call cannot be rejoined once it has ended: to call again, pass fresh
+     * credentials, or use the request overload.
+     */
+    public suspend fun startVoice(credentials: VoiceContactCredentials): Unit = start(Modality.VOICE) { broker.adoptVoiceContact(credentials) }
 
     /** End the contact. Retains the conversation; queued messages become `FAILED`. */
     public suspend fun end(): Unit =

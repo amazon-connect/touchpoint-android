@@ -3,6 +3,16 @@
 All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `TouchpointSession.startChat(credentials)` and `startVoice(credentials)` start a contact the app
+  has already started, with its `ChatContactCredentials` or `VoiceContactCredentials`: web's
+  `details` and `voiceDetails` given as a value rather than a function. The backend is not called,
+  and no new contact is created. A chat's credentials are kept for `resume` and forgotten when it
+  ends, as a request start's are.
+
 ## [0.1.1] - 2026-11-11
 
 The first release on Maven Central. 0.1.0 was tagged on GitHub but never published; 0.1.1 has the

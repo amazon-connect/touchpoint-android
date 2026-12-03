@@ -99,9 +99,9 @@ import kotlin.time.Duration.Companion.seconds
  * @param onClose The header's close control. `null` hides it: the host decides what closing means —
  *   collapsing a dock, dismissing a sheet — because only it owns the container.
  * @param onStartConversation How the host starts a chat — normally `session.startChat(request)` with
- *   its own request. Powers Restart conversation (the header and the menu) and, once a conversation
- *   has ended, Start new conversation, as Touchpoint web offers them; Restart ends the current contact
- *   first. `null` disables Restart and hides Start new conversation: only the host knows what a new
+ *   its own request, or `session.startChat(credentials)` with a contact it has started itself. Powers
+ *   Restart conversation (the header and the menu) and, once a conversation has ended, Start new
+ *   conversation, as Touchpoint web offers them; Restart ends the current contact first. `null` disables Restart and hides Start new conversation: only the host knows what a new
  *   conversation starts with.
  * @param options Web's customization options; web's defaults unless set.
  * @param onContactEnded Web's `onContactEnded`: once when a contact this view is showing ends, with

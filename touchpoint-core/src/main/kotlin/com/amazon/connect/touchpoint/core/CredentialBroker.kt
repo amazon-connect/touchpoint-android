@@ -39,7 +39,8 @@ public interface LiveSyncCredentialSource {
  * - Contact credentials (chat, voice) are **per contact** and are never cached for *starting*: each
  *   start mints a new contact. Chat credentials are **persisted under their contact id** so
  *   `resume(contactId)` can reconnect after process death; they are forgotten when the contact ends
- *   (a dead token has no business staying in the secure store).
+ *   (a dead token has no business staying in the secure store). Credentials the host supplies
+ *   itself (`TouchpointSession.startChat(credentials)`) are kept and forgotten the same way.
  *
  * A Live Sync vend runs in the broker's own scope rather than the caller's coroutine, because one vend
  * serves every coalesced caller; the caller's context elements do not reach the backend call. Contact
@@ -106,8 +107,14 @@ public class CredentialBroker(
 
     // Contact credentials — pass-through, error-mapped
 
-    public suspend fun startChatContact(request: ChatContactRequest): ChatContactCredentials {
-        val credentials = vend { backend.startChatContact(request) }
+    public suspend fun startChatContact(request: ChatContactRequest): ChatContactCredentials = adoptChatContact(vend { backend.startChatContact(request) })
+
+    /**
+     * Take on a chat contact the host started itself, as if [startChatContact] had vended it: the
+     * credentials are persisted under their contact id, so `resume(contactId)` works after process
+     * death, and forgotten when the contact ends. The backend is not called.
+     */
+    internal suspend fun adoptChatContact(credentials: ChatContactCredentials): ChatContactCredentials {
         persistChat(credentials)
         return credentials
     }
@@ -125,7 +132,14 @@ public class CredentialBroker(
         ignoringFailure { secureStore.delete(contactKey(contactId)) }
     }
 
-    public suspend fun startVoiceContact(request: VoiceContactRequest): VoiceContactCredentials = vend { backend.startVoiceContact(request) }
+    public suspend fun startVoiceContact(request: VoiceContactRequest): VoiceContactCredentials = adoptVoiceContact(vend { backend.startVoiceContact(request) })
+
+    /**
+     * Take on a voice contact the host started itself, as if [startVoiceContact] had vended it. Nothing
+     * is kept: a voice contact is not resumable (a dead meeting cannot be rejoined). The backend is not
+     * called.
+     */
+    internal fun adoptVoiceContact(credentials: VoiceContactCredentials): VoiceContactCredentials = credentials
 
     // Live Sync credentials — cached and coalesced
 

@@ -146,6 +146,116 @@ class TouchpointSessionTest {
             assertEquals(1, t.connectCalls)
         }
 
+    // A contact the host started itself: web's `details` and `voiceDetails` given as values
+
+    private fun hostChat(id: String = "c-host") = ChatContactCredentials(id, "p-host", "tok-host", null)
+
+    private fun hostVoice(id: String = "v-host") = VoiceContactCredentials(id, "p-host", "vtok-host", "{}", "{}", null)
+
+    @Test
+    fun `a chat started with the host's credentials reaches the state a request start does, and never calls the backend`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            val store = fx.store()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val supplied = hostChat()
+            session.startChat(supplied)
+            session.awaitConnected()
+            assertEquals("c-host", session.contactId)
+            assertEquals(Modality.CHAT, session.modality)
+            assertEquals(supplied, t.connectedWith) // the very credentials supplied, not a vend
+            assertEquals(Modality.CHAT, store.conversation("c-host")?.modality)
+            assertTrue(eventually { c.states().take(2) == listOf(ContactState.Connecting, ContactState.Connected) })
+            assertEquals(0, backend.chatCalls.get())
+            c.stop()
+        }
+
+    @Test
+    fun `a chat started with the host's credentials resumes after a restart, and they are forgotten when it ends`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            run {
+                // process 1
+                val session = fx.session(mapOf(Modality.CHAT to StubTransport()), broker = CredentialBroker(backend, fx.secureStore))
+                session.startChat(hostChat())
+                session.awaitConnected()
+                session.close() // no end(): the process dies here
+            }
+            // process 2
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            session.resume("c-host")
+            session.awaitConnected()
+            assertEquals(hostChat(), t.connectedWith)
+            session.end()
+            assertNull(fx.broker().storedChatCredentials("c-host"))
+            assertEquals(0, backend.chatCalls.get())
+        }
+
+    @Test
+    fun `a tokenless chat for a custom chat client starts and resumes from the host's credentials`() =
+        sessionTest { fx ->
+            val tokenless = ChatContactCredentials("c-custom", "p-host", null, null)
+            run {
+                val session = fx.session(mapOf(Modality.CHAT to StubTransport()))
+                session.startChat(tokenless)
+                session.awaitConnected()
+                session.close()
+            }
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t))
+            session.resume("c-custom")
+            session.awaitConnected()
+            assertEquals(tokenless, t.connectedWith)
+        }
+
+    @Test
+    fun `starting with the host's credentials while a contact is active throws, and keeps nothing`() =
+        sessionTest { fx ->
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t))
+            session.startChat(chat)
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startChat(hostChat("c-second")) }
+            assertEquals(1, t.connectCalls)
+            assertNull(fx.broker().storedChatCredentials("c-second"))
+            session.awaitConnected() // the first contact is untouched
+        }
+
+    @Test
+    fun `an expired credential from the host is not refused up front - the connect decides, as for a vended one`() =
+        sessionTest { fx ->
+            val t = StubTransport().apply { failConnects = 1 }
+            val session = fx.session(mapOf(Modality.CHAT to t))
+            val c = EventCollector(session, this)
+            val expired = ChatContactCredentials("c-old", "p-host", "tok-old", java.time.Instant.parse("2020-01-01T00:00:00Z"))
+            assertFailsWith<TouchpointException.TransportFailure> { session.startChat(expired) }
+            assertEquals(1, t.connectCalls)
+            assertTrue(eventually { ContactEvent.ContactEnded(EndReason.CONNECTION_LOST) in c.events })
+            c.stop()
+        }
+
+    @Test
+    fun `a call started with the host's credentials joins the meeting supplied, never calls the backend, and a second start throws`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore))
+            session.startVoice(hostVoice())
+            session.awaitConnected()
+            assertEquals("v-host", session.contactId)
+            assertEquals(Modality.VOICE, session.modality)
+            assertEquals(hostVoice(), t.connectedWith)
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(hostVoice("v-second")) }
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(VoiceContactRequest("v")) }
+            assertEquals(1, t.connectCalls)
+            assertEquals(0, backend.voiceCalls.get())
+            session.end()
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            assertNull(fx.broker().storedChatCredentials("v-host")) // voice keeps nothing
+        }
+
     @Test
     fun `two concurrent starts cannot both pass the already-active check`() =
         sessionTest { fx ->

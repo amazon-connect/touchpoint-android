@@ -1354,7 +1354,9 @@ public final class com/amazon/connect/touchpoint/core/TouchpointSession : java/l
 	public final fun serverTranscript (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun serverTranscript$default (Lcom/amazon/connect/touchpoint/core/TouchpointSession;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun setOnIncomingMessages (Lkotlin/jvm/functions/Function1;)V
+	public final fun startChat (Lcom/amazon/connect/touchpoint/core/ChatContactCredentials;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun startChat (Lcom/amazon/connect/touchpoint/core/ChatContactRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun startVoice (Lcom/amazon/connect/touchpoint/core/VoiceContactCredentials;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun startVoice (Lcom/amazon/connect/touchpoint/core/VoiceContactRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun submitView (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun submitView$default (Lcom/amazon/connect/touchpoint/core/TouchpointSession;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
