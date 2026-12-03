@@ -107,14 +107,20 @@ public class CredentialBroker(
 
     // Contact credentials — pass-through, error-mapped
 
-    public suspend fun startChatContact(request: ChatContactRequest): ChatContactCredentials = adoptChatContact(vend { backend.startChatContact(request) })
+    public suspend fun startChatContact(request: ChatContactRequest): ChatContactCredentials {
+        val credentials = vend { backend.startChatContact(request) }
+        persistChat(credentials)
+        return credentials
+    }
 
     /**
      * Take on a chat contact the host started itself, as if [startChatContact] had vended it: the
      * credentials are persisted under their contact id, so `resume(contactId)` works after process
-     * death, and forgotten when the contact ends. The backend is not called.
+     * death, and forgotten when the contact ends. The backend is not called. Credentials that have
+     * already expired are refused before anything is kept.
      */
     internal suspend fun adoptChatContact(credentials: ChatContactCredentials): ChatContactCredentials {
+        refuseIfExpired(credentials)
         persistChat(credentials)
         return credentials
     }
@@ -132,14 +138,14 @@ public class CredentialBroker(
         ignoringFailure { secureStore.delete(contactKey(contactId)) }
     }
 
-    public suspend fun startVoiceContact(request: VoiceContactRequest): VoiceContactCredentials = adoptVoiceContact(vend { backend.startVoiceContact(request) })
+    public suspend fun startVoiceContact(request: VoiceContactRequest): VoiceContactCredentials = vend { backend.startVoiceContact(request) }
 
     /**
      * Take on a voice contact the host started itself, as if [startVoiceContact] had vended it. Nothing
      * is kept: a voice contact is not resumable (a dead meeting cannot be rejoined). The backend is not
-     * called.
+     * called. Credentials that have already expired are refused.
      */
-    internal fun adoptVoiceContact(credentials: VoiceContactCredentials): VoiceContactCredentials = credentials
+    internal fun adoptVoiceContact(credentials: VoiceContactCredentials): VoiceContactCredentials = credentials.also(::refuseIfExpired)
 
     // Live Sync credentials — cached and coalesced
 
@@ -179,6 +185,15 @@ public class CredentialBroker(
     }
 
     // Internals
+
+    /**
+     * Supplied credentials only: a vended one is believed, and its connect decides. One whose expiry
+     * is not after now cannot start a contact, so it fails here rather than on the wire.
+     */
+    private fun refuseIfExpired(credentials: ExpiringCredentials) {
+        val expiresAt = credentials.expiresAt ?: return
+        if (!now().isBefore(expiresAt)) throw TouchpointException.InvalidConfiguration("the supplied credentials have expired; pass fresh ones")
+    }
 
     private data class Cached(val value: LiveSyncCredentials, val issuedAt: Instant)
 

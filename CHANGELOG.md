@@ -11,7 +11,8 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
   has already started, with its `ChatContactCredentials` or `VoiceContactCredentials`: web's
   `details` and `voiceDetails` given as a value rather than a function. The backend is not called,
   and no new contact is created. A chat's credentials are kept for `resume` and forgotten when it
-  ends, as a request start's are.
+  ends, as a request start's are. Credentials whose `expiresAt` has already passed are refused with
+  `TouchpointException.InvalidConfiguration`, before anything connects or is kept.
 
 ## [0.1.1] - 2026-11-11
 

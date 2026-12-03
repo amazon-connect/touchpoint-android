@@ -378,8 +378,9 @@ fun SupportButton(session: TouchpointSession) {
 pass its result to `startChat` in place of a request. This is web's `details` given as a value
 rather than a function. The SDK doesn't call your backend, and starts no new contact: it connects
 to the one you pass, keeps it for `resume`, and forgets it when it ends. `participantToken` may be
-`null` with a `customChatClient`, as on the request path. Credentials are good for one contact, so
-Restart and Start new conversation need fresh ones (or a request):
+`null` with a `customChatClient`, as on the request path. Credentials whose `expiresAt` has passed
+are refused with `TouchpointException.InvalidConfiguration` before anything connects. Credentials
+are good for one contact, so Restart and Start new conversation need fresh ones (or a request):
 
 ```kotlin
 // The app already holds the contact's ChatContactCredentials.
@@ -577,8 +578,9 @@ system prompt: without the microphone it fails, so ask for it first, or let the 
 (`permissionPolicy`).
 
 If your service starts the call itself (`StartWebRTCContact`), pass its result to `startVoice`. This
-is web's `voiceDetails` given as a value, and the SDK doesn't call your backend. Retry and Restart
-call `onStartCall` again, and an ended call can't be rejoined, so return fresh credentials each time:
+is web's `voiceDetails` given as a value, and the SDK doesn't call your backend. Expired credentials
+are refused, as for chat. Retry and Restart call `onStartCall` again, and an ended call can't be
+rejoined, so return fresh credentials each time:
 
 ```kotlin
 val call = TouchpointVoiceCall(voiceSession, voice, onStartCall = {

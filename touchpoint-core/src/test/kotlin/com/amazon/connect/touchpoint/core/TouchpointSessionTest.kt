@@ -224,16 +224,70 @@ class TouchpointSessionTest {
         }
 
     @Test
-    fun `an expired credential from the host is not refused up front - the connect decides, as for a vended one`() =
+    fun `expired chat credentials from the host throw before anything connects or is kept, and the session stays Idle`() =
         sessionTest { fx ->
-            val t = StubTransport().apply { failConnects = 1 }
-            val session = fx.session(mapOf(Modality.CHAT to t))
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val store = fx.store()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
             val c = EventCollector(session, this)
-            val expired = ChatContactCredentials("c-old", "p-host", "tok-old", java.time.Instant.parse("2020-01-01T00:00:00Z"))
-            assertFailsWith<TouchpointException.TransportFailure> { session.startChat(expired) }
-            assertEquals(1, t.connectCalls)
-            assertTrue(eventually { ContactEvent.ContactEnded(EndReason.CONNECTION_LOST) in c.events })
+            for (expiresAt in listOf(clock.now, clock.now.minusSeconds(1))) { // at now is expired, as before it
+                val e = assertFailsWith<TouchpointException.InvalidConfiguration> { session.startChat(ChatContactCredentials("c-old", "p", "tok", expiresAt)) }
+                assertTrue("expired" in e.detail)
+            }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertNull(session.contactId)
+            assertEquals(0, t.connectCalls)
+            assertEquals(0, backend.chatCalls.get())
+            assertNull(fx.broker().storedChatCredentials("c-old"))
+            assertNull(store.conversation("c-old"))
+            delay(50.milliseconds)
+            assertTrue(c.events.none { it is ContactEvent.StateChanged })
+            // The refusal released the start claim: fresh credentials start.
+            session.startChat(ChatContactCredentials("c-new", "p", "tok", clock.now.plusSeconds(60)))
+            session.awaitConnected()
             c.stop()
+        }
+
+    @Test
+    fun `expired voice credentials from the host throw before anything connects`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
+            val expired = VoiceContactCredentials("v-old", "p", "vtok", "{}", "{}", clock.now.minusSeconds(1))
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(expired) }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertEquals(0, t.connectCalls)
+            assertEquals(0, backend.voiceCalls.get())
+        }
+
+    @Test
+    fun `host credentials with no expiry or a future one start, and a vended one is never checked`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val broker = CredentialBroker(backend, fx.secureStore, now = clock.provider)
+            val session = fx.session(mapOf(Modality.CHAT to t, Modality.VOICE to t), broker = broker)
+            for (start in listOf<suspend () -> Unit>(
+                { session.startChat(ChatContactCredentials("c-1", "p", "tok", null)) },
+                { session.startChat(ChatContactCredentials("c-2", "p", "tok", clock.now.plusSeconds(1))) },
+                { session.startVoice(VoiceContactCredentials("v-1", "p", "vtok", "{}", "{}", null)) },
+                { session.startVoice(VoiceContactCredentials("v-2", "p", "vtok", "{}", "{}", clock.now.plusSeconds(1))) },
+            )) {
+                start()
+                session.awaitConnected()
+                session.end()
+            }
+            assertEquals(4, t.connectCalls)
+            // The request path is unchanged: a backend that vends an expired credential is believed.
+            backend.lifetime = java.time.Duration.ofSeconds(-60)
+            session.startChat(chat)
+            session.awaitConnected()
+            assertEquals(1, backend.chatCalls.get())
         }
 
     @Test

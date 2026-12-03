@@ -193,9 +193,10 @@ public class TouchpointSession(
      * `customChatClient`, as on the request path.
      *
      * Otherwise as [startChat] with a request: the same states and errors — it throws if a contact is
-     * already active, and a token Connect no longer takes fails on connect, as a vended one would — and
-     * the credentials are kept for [resume] and forgotten when the contact ends. They are good for one
-     * contact: to start again once it has ended, pass fresh ones, or use the request overload.
+     * already active — and the credentials are kept for [resume] and forgotten when the contact ends.
+     * They are good for one contact: to start again once it has ended, pass fresh ones, or use the
+     * request overload. Credentials whose [ChatContactCredentials.expiresAt] is not after now throw
+     * [TouchpointException.InvalidConfiguration] before anything connects or is kept.
      */
     public suspend fun startChat(credentials: ChatContactCredentials): Unit = start(Modality.CHAT) { broker.adoptChatContact(credentials) }
 
@@ -210,7 +211,8 @@ public class TouchpointSession(
      *
      * Otherwise as [startVoice] with a request: the same states and errors — it throws if a contact is
      * already active. A call cannot be rejoined once it has ended: to call again, pass fresh
-     * credentials, or use the request overload.
+     * credentials, or use the request overload. Credentials whose [VoiceContactCredentials.expiresAt]
+     * is not after now throw [TouchpointException.InvalidConfiguration] before anything connects.
      */
     public suspend fun startVoice(credentials: VoiceContactCredentials): Unit = start(Modality.VOICE) { broker.adoptVoiceContact(credentials) }
 
