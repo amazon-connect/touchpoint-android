@@ -433,6 +433,72 @@ class TouchpointSessionTest {
             c.stop()
         }
 
+    // Sent while Connecting: held, as web's send waits for its connection, then the outbox's
+
+    @Test
+    fun `messages sent while the backend answers show as SENDING at once, then go out in order once the contact is up`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val t = StubTransport().apply { autoAck = true }
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { session.startChat(chat) }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val first = session.send("hello")
+            val second = session.sendChoice("Billing")
+            assertTrue(eventually { c.events.received().map { it.clientMessageId } == listOf(first, second) })
+            assertTrue(c.events.received().all { it.deliveryState == DeliveryState.SENDING })
+            assertTrue(t.sent.isEmpty())
+            backend.gate.complete(Unit)
+            starter.await()
+            session.awaitConnected()
+            assertTrue(eventually { t.sent.map { it.clientMessageId } == listOf(first, second) }, "sent: ${t.sent.size}")
+            assertTrue(eventually { session.transcript().map { it.deliveryState } == listOf(DeliveryState.SENT, DeliveryState.SENT) })
+            assertEquals(listOf(first, second), session.transcript().map { it.clientMessageId })
+            c.stop()
+        }
+
+    @Test
+    fun `messages sent while the backend answers become FAILED when the start fails`() =
+        sessionTest { fx ->
+            val backend = SlowBackend().apply { fail = true }
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val id = session.send("hello")
+            backend.gate.complete(Unit)
+            assertTrue(starter.await().isFailure)
+            assertEquals(ContactState.Idle, session.state.value)
+            assertTrue(eventually { ContactEvent.DeliveryStateChanged(DeliveryUpdate(id, DeliveryState.FAILED)) in c.events })
+            assertTrue(c.events.any { it is ContactEvent.Failed })
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.send("after") } // no contact now
+            assertTrue(t.sent.isEmpty())
+            c.stop()
+        }
+
+    @Test
+    fun `messages sent while the backend answers become FAILED when end lands first, and nothing goes out`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val id = session.send("hello")
+            session.end()
+            assertTrue(eventually { ContactEvent.DeliveryStateChanged(DeliveryUpdate(id, DeliveryState.FAILED)) in c.events })
+            backend.gate.complete(Unit)
+            assertTrue(starter.await().isFailure)
+            delay(50.milliseconds)
+            assertTrue(t.sent.isEmpty())
+            assertEquals(0, t.connectCalls)
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            c.stop()
+        }
+
     @Test
     fun `a chat started with the host's function is Connecting while it runs, connects its credentials, and never calls the backend`() =
         sessionTest { fx ->

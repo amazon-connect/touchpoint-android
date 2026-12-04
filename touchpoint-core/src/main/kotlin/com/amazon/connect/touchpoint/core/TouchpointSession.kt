@@ -325,6 +325,10 @@ public class TouchpointSession(
      * Queue a message: persist it as `SENDING` (the optimistic echo), surface it, then flush the
      * outbox. Returns the client id — the idempotency key. Offline, the message simply waits; the next
      * `Connected` flushes it. At-least-once, with client-side deduplication.
+     *
+     * While a start's credentials resolve there is no contact to store it under yet: the message is
+     * surfaced as `SENDING` and held, as web's send waits for its connection, and joins the outbox
+     * once the contact is recorded. If the start fails, or [end] lands first, it becomes `FAILED`.
      */
     public suspend fun send(body: String): UUID = queue(body, marker = null)
 
@@ -407,13 +411,16 @@ public class TouchpointSession(
         onSession {
             val id = contactId
             val transport = transport
-            if (id == null || transport == null) throw TouchpointException.InvalidConfiguration("no active contact")
+            // A start between its Connecting and its transport: the credentials are resolving, or the
+            // contact is being recorded. Held, in order, until the start has it in the outbox.
+            val connecting = starting && transport == null && mutableState.value == ContactState.Connecting
+            if (!connecting && (id == null || transport == null)) throw TouchpointException.InvalidConfiguration("no active contact")
             val message =
                 StoredMessage(
                     UUID.randomUUID(), body = body, direction = Direction.OUTBOUND, participantRole = ParticipantRole.CUSTOMER,
                     deliveryState = DeliveryState.SENDING, interactiveJson = marker,
                 )
-            store.append(id, message)
+            if (connecting || id == null) held += message else store.append(id, message)
             // The optimistic echo is an event like any other: a UI bound only to `events` must show
             // the bubble now, not when it next rebuilds from the store.
             emit(ContactEvent.MessageReceived(Message(message)))
@@ -693,6 +700,13 @@ public class TouchpointSession(
     private var starting = false
 
     /**
+     * Messages sent while a start's credentials resolve, oldest first: there is no contact to store
+     * them under yet. The start appends them to the outbox once it has recorded the contact; a start
+     * that fails, or an end, fails them.
+     */
+    private val held = ArrayList<StoredMessage>()
+
+    /**
      * Bumped on every start, resume and teardown. Long-running work captures it and stops at the
      * first suspension after which it no longer matches: a result for a contact that has since ended
      * must not be emitted, persisted against the wrong row, or — above all — lift dispatch.
@@ -756,6 +770,21 @@ public class TouchpointSession(
                         throw TouchpointException.InvalidConfiguration("the contact was ended before it connected")
                     }
                     contactId = id
+                    // What the customer sent while the credentials resolved joins the outbox, in order;
+                    // the connect's `Connected` flushes it.
+                    // Drained one at a time: a send while one is being stored is held behind it, not before it.
+                    while (held.isNotEmpty()) {
+                        val m = held.removeAt(0)
+                        try {
+                            persisting { store.append(id, m) }
+                        } catch (e: Exception) {
+                            rethrowOwnCancellation(e)
+                            emit(ContactEvent.DeliveryStateChanged(DeliveryUpdate(m.clientMessageId, DeliveryState.FAILED)))
+                            emit(ContactEvent.Failed(e as? TouchpointException ?: TouchpointException.PersistenceFailure(typeName(e))))
+                        }
+                    }
+                    // An end() while those were stored has swept them and the token already.
+                    if (generation != contactGeneration) throw TouchpointException.InvalidConfiguration("the contact was ended before it connected")
                 } catch (e: Throwable) {
                     abandonStart(generation, e)
                     throw e
@@ -782,8 +811,16 @@ public class TouchpointSession(
         if (generation != contactGeneration) return
         val ownCancellation = error is CancellationException && !currentCoroutineContext().isActive
         if (!ownCancellation) emit(ContactEvent.Failed(error as? TouchpointException ?: TouchpointException.CredentialVendingFailed(typeName(error))))
+        failHeld()
         modality = null
         setState(ContactState.Idle)
+    }
+
+    /** What was sent while a start's credentials resolved, when no contact came for it: `FAILED`, each with its event. */
+    private fun failHeld() {
+        val waiting = held.toList()
+        held.clear()
+        for (m in waiting) emit(ContactEvent.DeliveryStateChanged(DeliveryUpdate(m.clientMessageId, DeliveryState.FAILED)))
     }
 
     /**
@@ -1525,6 +1562,7 @@ public class TouchpointSession(
                 // own, must not stop the teardown before `Ended`.
                 if (reason != EndReason.CONNECTION_LOST) hostCallback { broker.forgetContactCredentials(id) }
             }
+            failHeld() // an end while a start's credentials resolve: what was sent meanwhile has nowhere to go
             this@TouchpointSession.transport = null
             credentials = null
             needsReconciliation = false

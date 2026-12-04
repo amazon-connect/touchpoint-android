@@ -382,8 +382,8 @@ fun SupportButton(session: TouchpointSession) {
 - `session.startChat { myService.startChat() }` calls your function once per start, without a
   `TouchpointBackend`.
 
-The chat says Connecting... from the call, while any of them resolves. If it fails, there is no
-contact: the session goes back to `Idle`, the chat shows "Failed to connect. Please try again.", and
+The chat says Connecting... from the call, while any of them resolves, and what the customer sends
+meanwhile goes out once the contact is up. If it fails, there is no contact, and those messages fail: the session goes back to `Idle`, the chat shows "Failed to connect. Please try again.", and
 the call throws. With credentials or a function, the backend isn't called, credentials whose
 `expiresAt` has passed are refused with `TouchpointException.InvalidConfiguration`, and a chat's are
 kept for `resume` and forgotten when it ends, as a request's are. `participantToken` may be `null`

@@ -23,6 +23,9 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
   function), as web says Connecting while it awaits `details`; before, the state stayed `Idle` until
   they came. A start whose credentials never come goes back to `Idle`, with the error on `events` as
   `ContactEvent.Failed`, and is thrown as before. `contactId` is `null` while they resolve.
+- A message sent while a start is `Connecting` is accepted, as web's waits for its connection: it
+  shows as `SENDING` at once and joins the outbox once the contact is recorded. If the start fails,
+  or `end()` lands first, it becomes `FAILED`.
 - The chat shows web's "Failed to connect. Please try again." for a contact that never connected —
   its start failed, or its first connect did — and "Connection lost" only for one that had.
 - `end()` while a start's credentials resolve ends it: the session is `Ended`, the contact those
