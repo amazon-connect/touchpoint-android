@@ -170,6 +170,11 @@ What the backend must get right:
   `ConnectChatTransport.live(context, region, authentication, customChatClient)`. This is web's
   `customChatClient`, and `ChatContactCredentials.participantToken` is then `null`.
 
+If your app starts the contact itself, the session can skip the backend for that start. Pass the
+result, `session.startChat(credentials)`, or a function that returns it,
+`session.startChat { myService.startChat() }`; `startVoice` takes the same. These are web's `details`
+and `voiceDetails`, given as a value or a function. See [Chat](#2-chat) and [Voice](#8-voice).
+
 #### Using Touchpoint web's endpoints
 
 The app can use the same endpoints as Touchpoint web. Set them up as
@@ -369,6 +374,30 @@ fun SupportButton(session: TouchpointSession) {
 - **`headerNotice`** is a line under the header, for words the customer must see, such as "This
   chat is recorded."
 
+**Three ways to start a chat.** As web's `details`, which is a value or a function:
+
+- `session.startChat(request)` goes through your `TouchpointBackend`.
+- `session.startChat(credentials)` takes a contact your service has already started, with
+  `StartChatContact`'s result. The SDK connects to that contact and starts no new one.
+- `session.startChat { myService.startChat() }` calls your function once per start, without a
+  `TouchpointBackend`.
+
+The chat says Connecting... from the call, while any of them resolves, and what the customer sends
+meanwhile goes out once the contact is up. If it fails, there is no contact, and those messages fail: the session goes back to `Idle`, the chat shows "Failed to connect. Please try again.", and
+the call throws. With credentials or a function, the backend isn't called, credentials whose
+`expiresAt` has passed are refused with `TouchpointException.InvalidConfiguration`, and a chat's are
+kept for `resume` and forgotten when it ends, as a request's are. `participantToken` may be `null`
+with a `customChatClient`. Credentials are good for one contact, so Restart and Start new
+conversation need fresh ones, which a function fetches each time:
+
+```kotlin
+// The app already holds the contact's ChatContactCredentials.
+scope.launch { session.startChat(credentials) }
+
+// Restart and Start new conversation: a new contact each time.
+TouchpointChatView(session, onStartConversation = { session.startChat { myService.startChat() } })
+```
+
 **Customising.**
 - `TouchpointTheme` sets the colours, corner radii and font. Start from `TouchpointTheme.Light`,
   `Dark` or `system()`, and set a brand with `withAccent(color)`.
@@ -554,6 +583,18 @@ The call builds its contact request itself. To build your own, pass
 `onStartCall = { voiceSession.startVoice(request) }` instead of `displayName`. `call.start()` shows no
 system prompt: without the microphone it fails, so ask for it first, or let the call's views ask
 (`permissionPolicy`).
+
+`startVoice` takes the same three forms as `startChat`, as web's `voiceDetails`: a request through
+your backend, the credentials your service got from `StartWebRTCContact`, or a function that returns
+them. The backend isn't called for the last two, and expired credentials are refused. The call says
+Calling… while any of them resolves, and Call failed, with Retry, if it fails. Retry and Restart call
+`onStartCall` again, and an ended call can't be rejoined, so a function suits it:
+
+```kotlin
+val call = TouchpointVoiceCall(voiceSession, voice, onStartCall = {
+    voiceSession.startVoice { myService.startVoice() }   // fresh VoiceContactCredentials each call
+})
+```
 
 `TouchpointVoiceMini` is the guide's voice mini on its own. Shown, it starts a call, and it takes
 the chat's place rather than sitting inside it.

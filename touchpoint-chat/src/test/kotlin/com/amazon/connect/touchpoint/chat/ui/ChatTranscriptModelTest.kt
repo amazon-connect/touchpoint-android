@@ -282,6 +282,42 @@ class ChatTranscriptModelTest {
     }
 
     @Test
+    fun `a start that never made a contact - Connecting, then Idle - shows web's Failed to connect, whatever the error`() {
+        val model = ChatTranscriptModel()
+        model.ingest(ContactEvent.StateChanged(ContactState.Connecting))
+        assertEquals(StatusLine.CONNECTING, model.s.statusLine) // while the credentials resolve
+        model.ingest(ContactEvent.Failed(TouchpointException.InvalidConfiguration("the supplied credentials have expired")))
+        assertFalse(model.s.problem) // not the connection's, until the start is seen to have failed
+        model.ingest(ContactEvent.StateChanged(ContactState.Idle))
+        assertTrue(model.s.problem)
+        assertTrue(model.s.connectFailed)
+        assertNull(model.s.statusLine)
+        assertFalse(model.s.ended) // no contact, so nothing ended
+        // The next start keeps the row until it connects.
+        model.ingest(ContactEvent.StateChanged(ContactState.Connecting))
+        assertTrue(model.s.problem)
+        model.ingest(ContactEvent.StateChanged(ContactState.Connected))
+        assertFalse(model.s.problem)
+        assertFalse(model.s.connectFailed)
+    }
+
+    @Test
+    fun `a first connect that fails is Failed to connect, a reconnect that fails is Connection lost`() {
+        val model = ChatTranscriptModel()
+        model.ingest(ContactEvent.StateChanged(ContactState.Connecting))
+        model.ingest(ContactEvent.Failed(TouchpointException.CredentialVendingFailed("IOException")))
+        assertTrue(model.s.problem)
+        assertTrue(model.s.connectFailed)
+        model.dismissProblem()
+        assertFalse(model.s.connectFailed)
+        model.ingest(ContactEvent.StateChanged(ContactState.Connected))
+        model.ingest(ContactEvent.StateChanged(ContactState.Reconnecting(1)))
+        model.ingest(ContactEvent.Failed(TouchpointException.TransportFailure("x")))
+        assertTrue(model.s.problem)
+        assertFalse(model.s.connectFailed)
+    }
+
+    @Test
     fun `a failure that is not the connection's raises no row - web's row says the connection was lost`() {
         val model = ChatTranscriptModel()
         model.ingest(ContactEvent.StateChanged(ContactState.Connected))

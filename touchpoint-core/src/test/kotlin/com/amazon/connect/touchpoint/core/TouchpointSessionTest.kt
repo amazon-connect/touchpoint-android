@@ -146,6 +146,452 @@ class TouchpointSessionTest {
             assertEquals(1, t.connectCalls)
         }
 
+    // A contact the host started itself: web's `details` and `voiceDetails` given as values
+
+    private fun hostChat(id: String = "c-host") = ChatContactCredentials(id, "p-host", "tok-host", null)
+
+    private fun hostVoice(id: String = "v-host") = VoiceContactCredentials(id, "p-host", "vtok-host", "{}", "{}", null)
+
+    @Test
+    fun `a chat started with the host's credentials reaches the state a request start does, and never calls the backend`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            val store = fx.store()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val supplied = hostChat()
+            session.startChat(supplied)
+            session.awaitConnected()
+            assertEquals("c-host", session.contactId)
+            assertEquals(Modality.CHAT, session.modality)
+            assertEquals(supplied, t.connectedWith) // the very credentials supplied, not a vend
+            assertEquals(Modality.CHAT, store.conversation("c-host")?.modality)
+            assertTrue(eventually { c.states().take(2) == listOf(ContactState.Connecting, ContactState.Connected) })
+            assertEquals(0, backend.chatCalls.get())
+            c.stop()
+        }
+
+    @Test
+    fun `a chat started with the host's credentials resumes after a restart, and they are forgotten when it ends`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            run {
+                // process 1
+                val session = fx.session(mapOf(Modality.CHAT to StubTransport()), broker = CredentialBroker(backend, fx.secureStore))
+                session.startChat(hostChat())
+                session.awaitConnected()
+                session.close() // no end(): the process dies here
+            }
+            // process 2
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            session.resume("c-host")
+            session.awaitConnected()
+            assertEquals(hostChat(), t.connectedWith)
+            session.end()
+            assertNull(fx.broker().storedChatCredentials("c-host"))
+            assertEquals(0, backend.chatCalls.get())
+        }
+
+    @Test
+    fun `a tokenless chat for a custom chat client starts and resumes from the host's credentials`() =
+        sessionTest { fx ->
+            val tokenless = ChatContactCredentials("c-custom", "p-host", null, null)
+            run {
+                val session = fx.session(mapOf(Modality.CHAT to StubTransport()))
+                session.startChat(tokenless)
+                session.awaitConnected()
+                session.close()
+            }
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t))
+            session.resume("c-custom")
+            session.awaitConnected()
+            assertEquals(tokenless, t.connectedWith)
+        }
+
+    @Test
+    fun `starting with the host's credentials while a contact is active throws, and keeps nothing`() =
+        sessionTest { fx ->
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t))
+            session.startChat(chat)
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startChat(hostChat("c-second")) }
+            assertEquals(1, t.connectCalls)
+            assertNull(fx.broker().storedChatCredentials("c-second"))
+            session.awaitConnected() // the first contact is untouched
+        }
+
+    @Test
+    fun `expired chat credentials from the host throw before anything connects or is kept, and the session stays Idle`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val store = fx.store()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
+            val c = EventCollector(session, this)
+            delay(50.milliseconds) // subscribed before the first start: a Failed is live only, never replayed
+            for (expiresAt in listOf(clock.now, clock.now.minusSeconds(1))) { // at now is expired, as before it
+                val e = assertFailsWith<TouchpointException.InvalidConfiguration> { session.startChat(ChatContactCredentials("c-old", "p", "tok", expiresAt)) }
+                assertTrue("expired" in e.detail)
+            }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertNull(session.contactId)
+            assertEquals(0, t.connectCalls)
+            assertEquals(0, backend.chatCalls.get())
+            assertNull(fx.broker().storedChatCredentials("c-old"))
+            assertNull(store.conversation("c-old"))
+            // Connecting while they were looked at, then back to Idle — no contact, so no end — with the failure on the stream.
+            assertTrue(eventually { c.states() == List(2) { listOf(ContactState.Connecting, ContactState.Idle) }.flatten() })
+            assertEquals(2, c.events.count { it is ContactEvent.Failed && it.error is TouchpointException.InvalidConfiguration })
+            assertTrue(c.events.none { it is ContactEvent.ContactEnded })
+            // The refusal released the start claim: fresh credentials start.
+            session.startChat(ChatContactCredentials("c-new", "p", "tok", clock.now.plusSeconds(60)))
+            session.awaitConnected()
+            c.stop()
+        }
+
+    @Test
+    fun `expired voice credentials from the host throw before anything connects`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
+            val expired = VoiceContactCredentials("v-old", "p", "vtok", "{}", "{}", clock.now.minusSeconds(1))
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(expired) }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertEquals(0, t.connectCalls)
+            assertEquals(0, backend.voiceCalls.get())
+        }
+
+    @Test
+    fun `host credentials with no expiry or a future one start, and a vended one is never checked`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val broker = CredentialBroker(backend, fx.secureStore, now = clock.provider)
+            val session = fx.session(mapOf(Modality.CHAT to t, Modality.VOICE to t), broker = broker)
+            for (start in listOf<suspend () -> Unit>(
+                { session.startChat(ChatContactCredentials("c-1", "p", "tok", null)) },
+                { session.startChat(ChatContactCredentials("c-2", "p", "tok", clock.now.plusSeconds(1))) },
+                { session.startVoice(VoiceContactCredentials("v-1", "p", "vtok", "{}", "{}", null)) },
+                { session.startVoice(VoiceContactCredentials("v-2", "p", "vtok", "{}", "{}", clock.now.plusSeconds(1))) },
+            )) {
+                start()
+                session.awaitConnected()
+                session.end()
+            }
+            assertEquals(4, t.connectCalls)
+            // The request path is unchanged: a backend that vends an expired credential is believed.
+            backend.lifetime = java.time.Duration.ofSeconds(-60)
+            session.startChat(chat)
+            session.awaitConnected()
+            assertEquals(1, backend.chatCalls.get())
+        }
+
+    @Test
+    fun `a call started with the host's credentials joins the meeting supplied, never calls the backend, and a second start throws`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore))
+            session.startVoice(hostVoice())
+            session.awaitConnected()
+            assertEquals("v-host", session.contactId)
+            assertEquals(Modality.VOICE, session.modality)
+            assertEquals(hostVoice(), t.connectedWith)
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(hostVoice("v-second")) }
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startVoice(VoiceContactRequest("v")) }
+            assertEquals(1, t.connectCalls)
+            assertEquals(0, backend.voiceCalls.get())
+            session.end()
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            assertNull(fx.broker().storedChatCredentials("v-host")) // voice keeps nothing
+        }
+
+    // Connecting while the contact's credentials resolve, as web's initSession says it while awaiting details
+
+    /** A backend whose chat and voice starts wait for [gate], and fail when [fail] is set. */
+    private class SlowBackend(val gate: CompletableDeferred<Unit> = CompletableDeferred()) : TouchpointBackend {
+        val chatCalls = java.util.concurrent.atomic.AtomicInteger()
+        val voiceCalls = java.util.concurrent.atomic.AtomicInteger()
+
+        @Volatile var fail = false
+
+        override suspend fun startChatContact(request: ChatContactRequest): ChatContactCredentials {
+            chatCalls.incrementAndGet()
+            gate.await()
+            if (fail) throw java.io.IOException("backend down, token=SECRET")
+            return ChatContactCredentials("c-slow", "p", "tok", null)
+        }
+
+        override suspend fun startVoiceContact(request: VoiceContactRequest): VoiceContactCredentials {
+            voiceCalls.incrementAndGet()
+            gate.await()
+            if (fail) throw java.io.IOException("backend down")
+            return VoiceContactCredentials("v-slow", "p", "vtok", "{}", "{}", null)
+        }
+
+        override suspend fun liveSyncCredentials(): LiveSyncCredentials = throw TouchpointException.InvalidConfiguration("none")
+    }
+
+    @Test
+    fun `the state is Connecting while a slow backend answers, then the contact connects`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { session.startChat(chat) }
+            assertTrue(eventually { backend.chatCalls.get() == 1 })
+            assertEquals(ContactState.Connecting, session.state.value)
+            assertTrue(session.isActive)
+            assertNull(session.contactId) // no contact until the backend names one
+            assertEquals(Modality.CHAT, session.modality)
+            assertTrue(eventually { ContactEvent.StateChanged(ContactState.Connecting) in c.events })
+            assertEquals(0, t.connectCalls)
+            backend.gate.complete(Unit)
+            starter.await()
+            session.awaitConnected()
+            assertEquals("c-slow", session.contactId)
+            assertEquals(listOf(ContactState.Connecting, ContactState.Connected), c.states().take(2))
+            c.stop()
+        }
+
+    @Test
+    fun `a backend that fails after Connecting returns the session to Idle, puts the failure on the stream, and throws it`() =
+        sessionTest { fx ->
+            val backend = SlowBackend().apply { fail = true }
+            val t = StubTransport()
+            val store = fx.store()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            backend.gate.complete(Unit)
+            val error = starter.await().exceptionOrNull()
+            assertTrue(error is TouchpointException.CredentialVendingFailed, "$error")
+            assertFalse("SECRET" in error.toString())
+            assertEquals(ContactState.Idle, session.state.value)
+            assertNull(session.contactId)
+            assertNull(session.modality)
+            assertEquals(0, t.connectCalls)
+            assertTrue(eventually { c.states() == listOf(ContactState.Connecting, ContactState.Idle) })
+            assertEquals(listOf<ContactEvent>(ContactEvent.Failed(error)), c.events.filterIsInstance<ContactEvent.Failed>())
+            assertTrue(c.events.none { it is ContactEvent.ContactEnded })
+            // Nothing was made, so the next start goes ahead.
+            backend.fail = false
+            session.startChat(chat)
+            session.awaitConnected()
+            c.stop()
+        }
+
+    @Test
+    fun `end while the backend answers wins - the session ends, the contact it names is never connected, and its token goes`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val store = fx.store()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), store = store, broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            session.end()
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            backend.gate.complete(Unit)
+            assertTrue(starter.await().exceptionOrNull() is TouchpointException.InvalidConfiguration)
+            delay(50.milliseconds)
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            assertEquals(0, t.connectCalls)
+            assertNull(fx.broker().storedChatCredentials("c-slow"))
+            assertNull(store.conversation("c-slow"))
+            assertNull(session.contactId)
+            assertTrue(c.events.none { it is ContactEvent.Failed })
+            assertEquals(1, c.events.count { it is ContactEvent.ContactEnded })
+            c.stop()
+        }
+
+    @Test
+    fun `a caller cancelled while the backend answers leaves the session Idle, with no failure reported`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val session = fx.session(mapOf(Modality.CHAT to StubTransport()), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = launch(Dispatchers.Default) { session.startChat(chat) }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            starter.cancel()
+            starter.join()
+            assertTrue(eventually { session.state.value == ContactState.Idle })
+            delay(50.milliseconds)
+            assertTrue(c.events.none { it is ContactEvent.Failed })
+            session.startChat { ChatContactCredentials("c-next", "p", "tok", null) } // the claim was released
+            session.awaitConnected()
+            c.stop()
+        }
+
+    // Sent while Connecting: held, as web's send waits for its connection, then the outbox's
+
+    @Test
+    fun `messages sent while the backend answers show as SENDING at once, then go out in order once the contact is up`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val t = StubTransport().apply { autoAck = true }
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { session.startChat(chat) }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val first = session.send("hello")
+            val second = session.sendChoice("Billing")
+            assertTrue(eventually { c.events.received().map { it.clientMessageId } == listOf(first, second) })
+            assertTrue(c.events.received().all { it.deliveryState == DeliveryState.SENDING })
+            assertTrue(t.sent.isEmpty())
+            backend.gate.complete(Unit)
+            starter.await()
+            session.awaitConnected()
+            assertTrue(eventually { t.sent.map { it.clientMessageId } == listOf(first, second) }, "sent: ${t.sent.size}")
+            assertTrue(eventually { session.transcript().map { it.deliveryState } == listOf(DeliveryState.SENT, DeliveryState.SENT) })
+            assertEquals(listOf(first, second), session.transcript().map { it.clientMessageId })
+            c.stop()
+        }
+
+    @Test
+    fun `messages sent while the backend answers become FAILED when the start fails`() =
+        sessionTest { fx ->
+            val backend = SlowBackend().apply { fail = true }
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val id = session.send("hello")
+            backend.gate.complete(Unit)
+            assertTrue(starter.await().isFailure)
+            assertEquals(ContactState.Idle, session.state.value)
+            assertTrue(eventually { ContactEvent.DeliveryStateChanged(DeliveryUpdate(id, DeliveryState.FAILED)) in c.events })
+            assertTrue(c.events.any { it is ContactEvent.Failed })
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.send("after") } // no contact now
+            assertTrue(t.sent.isEmpty())
+            c.stop()
+        }
+
+    @Test
+    fun `messages sent while the backend answers become FAILED when end lands first, and nothing goes out`() =
+        sessionTest { fx ->
+            val backend = SlowBackend()
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            val starter = async(Dispatchers.Default) { runCatching { session.startChat(chat) } }
+            assertTrue(eventually { session.state.value == ContactState.Connecting && backend.chatCalls.get() == 1 })
+            val id = session.send("hello")
+            session.end()
+            assertTrue(eventually { ContactEvent.DeliveryStateChanged(DeliveryUpdate(id, DeliveryState.FAILED)) in c.events })
+            backend.gate.complete(Unit)
+            assertTrue(starter.await().isFailure)
+            delay(50.milliseconds)
+            assertTrue(t.sent.isEmpty())
+            assertEquals(0, t.connectCalls)
+            assertEquals(ContactState.Ended(EndReason.CUSTOMER_ENDED), session.state.value)
+            c.stop()
+        }
+
+    @Test
+    fun `a chat started with the host's function is Connecting while it runs, connects its credentials, and never calls the backend`() =
+        sessionTest { fx ->
+            val backend = ScriptedBackend()
+            val t = StubTransport()
+            val gate = CompletableDeferred<Unit>()
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore))
+            val starter =
+                async(Dispatchers.Default) {
+                    session.startChat {
+                        calls.incrementAndGet()
+                        gate.await()
+                        hostChat("c-fn")
+                    }
+                }
+            assertTrue(eventually { calls.get() == 1 })
+            assertEquals(ContactState.Connecting, session.state.value)
+            gate.complete(Unit)
+            starter.await()
+            session.awaitConnected()
+            assertEquals("c-fn", session.contactId)
+            assertEquals(hostChat("c-fn"), t.connectedWith)
+            assertEquals(hostChat("c-fn"), fx.broker().storedChatCredentials("c-fn")) // kept for resume
+            assertEquals(1, calls.get())
+            assertEquals(0, backend.chatCalls.get())
+        }
+
+    @Test
+    fun `the host's function failing, or returning expired credentials, fails the start as the backend's would`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.CHAT to t), broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
+            val c = EventCollector(session, this)
+            delay(50.milliseconds) // subscribed before the first start: a Failed is live only, never replayed
+            val thrown = assertFailsWith<TouchpointException.CredentialVendingFailed> { session.startChat { throw java.io.IOException("token=SECRET") } }
+            assertEquals("IOException", thrown.underlying)
+            assertEquals(ContactState.Idle, session.state.value)
+            assertFailsWith<TouchpointException.InvalidConfiguration> { session.startChat { ChatContactCredentials("c-old", "p", "tok", clock.now) } }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertNull(fx.broker().storedChatCredentials("c-old"))
+            assertEquals(0, t.connectCalls)
+            assertEquals(0, backend.chatCalls.get())
+            assertTrue(eventually { c.events.count { it is ContactEvent.Failed } == 2 })
+            c.stop()
+        }
+
+    @Test
+    fun `a call started with the host's function is Connecting while it runs, joins its meeting, and never calls the backend`() =
+        sessionTest { fx ->
+            val clock = FakeClock()
+            val backend = ScriptedBackend(clock)
+            val t = StubTransport()
+            val gate = CompletableDeferred<Unit>()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore, now = clock.provider))
+            assertFailsWith<TouchpointException.InvalidConfiguration> {
+                session.startVoice { VoiceContactCredentials("v-old", "p", "vtok", "{}", "{}", clock.now.minusSeconds(1)) }
+            }
+            assertEquals(ContactState.Idle, session.state.value)
+            val starter =
+                async(Dispatchers.Default) {
+                    session.startVoice {
+                        gate.await()
+                        hostVoice("v-fn")
+                    }
+                }
+            assertTrue(eventually { session.state.value == ContactState.Connecting })
+            assertEquals(Modality.VOICE, session.modality)
+            gate.complete(Unit)
+            starter.await()
+            session.awaitConnected()
+            assertEquals(hostVoice("v-fn"), t.connectedWith)
+            assertEquals(1, t.connectCalls)
+            assertEquals(0, backend.voiceCalls.get())
+        }
+
+    @Test
+    fun `a voice backend that fails after Connecting returns the session to Idle`() =
+        sessionTest { fx ->
+            val backend = SlowBackend().apply { fail = true; gate.complete(Unit) }
+            val t = StubTransport()
+            val session = fx.session(mapOf(Modality.VOICE to t), broker = CredentialBroker(backend, fx.secureStore))
+            val c = EventCollector(session, this)
+            delay(50.milliseconds) // subscribed before the start
+            assertFailsWith<TouchpointException.CredentialVendingFailed> { session.startVoice(VoiceContactRequest("v")) }
+            assertEquals(ContactState.Idle, session.state.value)
+            assertTrue(eventually { c.states() == listOf(ContactState.Connecting, ContactState.Idle) })
+            assertEquals(0, t.connectCalls)
+            c.stop()
+        }
+
     @Test
     fun `two concurrent starts cannot both pass the already-active check`() =
         sessionTest { fx ->

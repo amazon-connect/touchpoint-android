@@ -292,6 +292,47 @@ class CredentialBrokerTest {
     }
 
     @Test
+    fun `chat credentials the host supplies are persisted as vended ones are, without calling the backend`() = runBlocking {
+        val store = InMemorySecureStore()
+        val broker = broker(store)
+        val supplied = ChatContactCredentials("c-host", "p", "tok", null)
+        val tokenless = ChatContactCredentials("c-custom", "p", null, null)
+        assertEquals(supplied, broker.adoptChatContact(supplied))
+        broker.adoptChatContact(tokenless)
+        val later = broker(store) // a process restart
+        assertEquals(supplied, later.storedChatCredentials("c-host"))
+        assertEquals(tokenless, later.storedChatCredentials("c-custom"))
+        assertTrue(store.allAccessibility().all { it == SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY })
+        later.forgetContactCredentials("c-host")
+        assertNull(later.storedChatCredentials("c-host"))
+        assertEquals(0, backend.chatCalls.get())
+    }
+
+    @Test
+    fun `voice credentials the host supplies are handed back and kept nowhere, as vended ones are`() = runBlocking {
+        val store = InMemorySecureStore()
+        val broker = broker(store)
+        val supplied = VoiceContactCredentials("v-host", "p", "vtok", "{}", "{}", null)
+        assertEquals(supplied, broker.adoptVoiceContact(supplied))
+        broker.startVoiceContact(VoiceContactRequest("a"))
+        assertTrue(store.allAccessibility().isEmpty())
+        assertEquals(1, backend.voiceCalls.get()) // the request's start only
+    }
+
+    @Test
+    fun `supplied credentials that have expired are refused and kept nowhere`() = runBlocking {
+        val store = InMemorySecureStore()
+        val broker = broker(store)
+        assertFailsWith<TouchpointException.InvalidConfiguration> { broker.adoptChatContact(ChatContactCredentials("c-old", "p", "tok", clock.now)) }
+        assertFailsWith<TouchpointException.InvalidConfiguration> { broker.adoptVoiceContact(VoiceContactCredentials("v-old", "p", "vtok", "{}", "{}", clock.now)) }
+        assertTrue(store.allAccessibility().isEmpty())
+        val fresh = ChatContactCredentials("c-new", "p", "tok", clock.now.plusSeconds(1))
+        assertEquals(fresh, broker.adoptChatContact(fresh))
+        clock.advance(Duration.ofSeconds(1))
+        assertEquals(fresh, broker.storedChatCredentials("c-new")) // a kept credential is not re-checked: resume's connect decides
+    }
+
+    @Test
     fun `persisted contact credentials are stored when-unlocked-this-device-only`() = runBlocking {
         val store = InMemorySecureStore()
         broker(store).startChatContact(ChatContactRequest("a"))

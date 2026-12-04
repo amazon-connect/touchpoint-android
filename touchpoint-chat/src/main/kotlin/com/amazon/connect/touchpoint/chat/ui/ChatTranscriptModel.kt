@@ -175,6 +175,8 @@ internal object TranscriptLayout {
  *   arriving in one frame would otherwise collapse into one announcement.
  * @property problem The connection failed (web's failure row), until a message gets through, the
  *   contact is connected again, or the user dismisses it.
+ * @property connectFailed The [problem] is a contact that never connected — its start failed, or its
+ *   first connect did: web's "Failed to connect" rather than "Connection lost".
  */
 internal data class TranscriptState(
     val messages: List<Message> = emptyList(),
@@ -184,6 +186,7 @@ internal data class TranscriptState(
     val pagingFailed: Boolean = false,
     val initialLoaded: Boolean = false,
     val problem: Boolean = false,
+    val connectFailed: Boolean = false,
     /** A human agent is in the conversation: web disables Restart while one is and the chat has not ended. */
     val humanAgentActive: Boolean = false,
     /** Web's "Thinking…": the customer has sent and no reply has come yet. Not while a person is answering. */
@@ -208,7 +211,7 @@ internal data class TranscriptState(
     /** Content stays out of logs and test failures: counts and flags only. */
     override fun toString(): String =
         "TranscriptState(messages=${messages.size}, announcements=${announcements.size}, contactState=$contactState, problem=$problem, " +
-            "humanAgentActive=$humanAgentActive, awaitingReply=$awaitingReply, notices=${notices.size}, typing=$typing, interim=${interimText != null}, " +
+            "connectFailed=$connectFailed, humanAgentActive=$humanAgentActive, awaitingReply=$awaitingReply, notices=${notices.size}, typing=$typing, interim=${interimText != null}, " +
             "authentication=${authenticationCard?.status})"
 
     /**
@@ -342,8 +345,12 @@ internal class ChatTranscriptModel {
                 val s = event.state
                 val ended = s is ContactState.Ended
                 update {
+                    // Connecting, then Idle: a start whose credentials never came made no contact —
+                    // web's "Failed to connect", whatever the error was.
+                    val neverMade = s == ContactState.Idle && it.contactState == ContactState.Connecting
                     it.copy(
-                        contactState = s, problem = it.problem && s != ContactState.Connected, awaitingReply = it.awaitingReply && !ended,
+                        contactState = s, problem = (it.problem || neverMade) && s != ContactState.Connected,
+                        connectFailed = (it.connectFailed || neverMade) && s != ContactState.Connected, awaitingReply = it.awaitingReply && !ended,
                         typing = it.typing && !ended, interimText = it.interimText.takeUnless { ended },
                     )
                 }
@@ -359,7 +366,10 @@ internal class ChatTranscriptModel {
             // And once only: a drop already says "Connection lost" in its notice, and a failed attempt
             // to reconnect after it is the same outage.
             is ContactEvent.Failed ->
-                if (event.error.isConnection && mutable.value.contactState != ContactState.Connected && !lostSinceConnected) update { it.copy(problem = true) }
+                if (event.error.isConnection && mutable.value.contactState != ContactState.Connected && !lostSinceConnected) {
+                    // While Connecting, the contact has not been made yet: web's "Failed to connect".
+                    update { it.copy(problem = true, connectFailed = it.connectFailed || it.contactState == ContactState.Connecting) }
+                }
             // A re-subscription replays them: kept once.
             is ContactEvent.Notice ->
                 if (mutable.value.notices.none { it.id == event.notice.id }) {
@@ -397,7 +407,7 @@ internal class ChatTranscriptModel {
         update { it.copy(humanAgentActive = active, awaitingReply = it.awaitingReply && !active, participantNames = it.participantNames + names) }
     }
 
-    fun dismissProblem() = update { it.copy(problem = false) }
+    fun dismissProblem() = update { it.copy(problem = false, connectFailed = false) }
 
     /**
      * Page further back. `more` says whether the server had an older page, so the control disappears

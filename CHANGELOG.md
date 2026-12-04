@@ -3,6 +3,34 @@
 All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `TouchpointSession.startChat(credentials)` and `startVoice(credentials)` start a contact the app
+  has already started, with its `ChatContactCredentials` or `VoiceContactCredentials`: web's
+  `details` and `voiceDetails` given as a value rather than a function. The backend is not called,
+  and no new contact is created. A chat's credentials are kept for `resume` and forgotten when it
+  ends, as a request start's are. Credentials whose `expiresAt` has already passed are refused with
+  `TouchpointException.InvalidConfiguration`, before anything connects or is kept.
+- `startChat { … }` and `startVoice { … }` take a function that returns the credentials: web's
+  `details` and `voiceDetails` given as a function, without implementing `TouchpointBackend`. It is
+  called once per start, and its result is taken as the value form's is.
+
+### Changed
+
+- A start is `Connecting` from the call, while its credentials resolve (the backend, the app's
+  function), as web says Connecting while it awaits `details`; before, the state stayed `Idle` until
+  they came. A start whose credentials never come goes back to `Idle`, with the error on `events` as
+  `ContactEvent.Failed`, and is thrown as before. `contactId` is `null` while they resolve.
+- A message sent while a start is `Connecting` is accepted, as web's waits for its connection: it
+  shows as `SENDING` at once and joins the outbox once the contact is recorded. If the start fails,
+  or `end()` lands first, it becomes `FAILED`.
+- The chat shows web's "Failed to connect. Please try again." for a contact that never connected —
+  its start failed, or its first connect did — and "Connection lost" only for one that had.
+- `end()` while a start's credentials resolve ends it: the session is `Ended`, the contact those
+  credentials name is never connected, and the start throws `InvalidConfiguration`.
+
 ## [0.1.1] - 2026-11-11
 
 The first release on Maven Central. 0.1.0 was tagged on GitHub but never published; 0.1.1 has the

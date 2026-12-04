@@ -31,9 +31,11 @@ import kotlinx.coroutines.withContext
  * speaking, screen share) is [voice]'s [ConnectVoiceTransport.call].
  *
  * Most hosts use the constructor that takes a `displayName`: the call then builds the
- * contact request itself. This one is for a host that builds its own request.
+ * contact request itself. This one is for a host that builds its own request, or starts the contact
+ * itself.
  *
- * @param onStartCall starts the voice contact: the host's `session.startVoice(request)`.
+ * @param onStartCall starts the voice contact: the host's `session.startVoice(request)`, or
+ *   `session.startVoice(credentials)` with a contact it has started itself.
  */
 public class TouchpointVoiceCall(
     public val session: TouchpointSession,
