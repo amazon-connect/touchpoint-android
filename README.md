@@ -170,10 +170,10 @@ What the backend must get right:
   `ConnectChatTransport.live(context, region, authentication, customChatClient)`. This is web's
   `customChatClient`, and `ChatContactCredentials.participantToken` is then `null`.
 
-If your app has already started the contact, it can pass the result to the session instead:
-`session.startChat(credentials)` or `session.startVoice(credentials)`. This is web's `details` and
-`voiceDetails` given as a value. The SDK then doesn't call your `TouchpointBackend` for that start.
-See [Chat](#2-chat) and [Voice](#8-voice).
+If your app starts the contact itself, the session can skip the backend for that start. Pass the
+result, `session.startChat(credentials)`, or a function that returns it,
+`session.startChat { myService.startChat() }`; `startVoice` takes the same. These are web's `details`
+and `voiceDetails`, given as a value or a function. See [Chat](#2-chat) and [Voice](#8-voice).
 
 #### Using Touchpoint web's endpoints
 
@@ -374,21 +374,28 @@ fun SupportButton(session: TouchpointSession) {
 - **`headerNotice`** is a line under the header, for words the customer must see, such as "This
   chat is recorded."
 
-**A contact your app has already started.** If your service has called `StartChatContact` already,
-pass its result to `startChat` in place of a request. This is web's `details` given as a value
-rather than a function. The SDK doesn't call your backend, and starts no new contact: it connects
-to the one you pass, keeps it for `resume`, and forgets it when it ends. `participantToken` may be
-`null` with a `customChatClient`, as on the request path. Credentials whose `expiresAt` has passed
-are refused with `TouchpointException.InvalidConfiguration` before anything connects. Credentials
-are good for one contact, so Restart and Start new conversation need fresh ones (or a request):
+**Three ways to start a chat.** As web's `details`, which is a value or a function:
+
+- `session.startChat(request)` goes through your `TouchpointBackend`.
+- `session.startChat(credentials)` takes a contact your service has already started, with
+  `StartChatContact`'s result. The SDK connects to that contact and starts no new one.
+- `session.startChat { myService.startChat() }` calls your function once per start, without a
+  `TouchpointBackend`.
+
+The chat says Connecting... from the call, while any of them resolves. If it fails, there is no
+contact: the session goes back to `Idle`, the chat shows "Failed to connect. Please try again.", and
+the call throws. With credentials or a function, the backend isn't called, credentials whose
+`expiresAt` has passed are refused with `TouchpointException.InvalidConfiguration`, and a chat's are
+kept for `resume` and forgotten when it ends, as a request's are. `participantToken` may be `null`
+with a `customChatClient`. Credentials are good for one contact, so Restart and Start new
+conversation need fresh ones, which a function fetches each time:
 
 ```kotlin
 // The app already holds the contact's ChatContactCredentials.
 scope.launch { session.startChat(credentials) }
 
-TouchpointChatView(session, onStartConversation = {
-    session.startChat(myService.startChat())   // a new contact: fresh ChatContactCredentials
-})
+// Restart and Start new conversation: a new contact each time.
+TouchpointChatView(session, onStartConversation = { session.startChat { myService.startChat() } })
 ```
 
 **Customising.**
@@ -577,14 +584,15 @@ The call builds its contact request itself. To build your own, pass
 system prompt: without the microphone it fails, so ask for it first, or let the call's views ask
 (`permissionPolicy`).
 
-If your service starts the call itself (`StartWebRTCContact`), pass its result to `startVoice`. This
-is web's `voiceDetails` given as a value, and the SDK doesn't call your backend. Expired credentials
-are refused, as for chat. Retry and Restart call `onStartCall` again, and an ended call can't be
-rejoined, so return fresh credentials each time:
+`startVoice` takes the same three forms as `startChat`, as web's `voiceDetails`: a request through
+your backend, the credentials your service got from `StartWebRTCContact`, or a function that returns
+them. The backend isn't called for the last two, and expired credentials are refused. The call says
+Calling… while any of them resolves, and Call failed, with Retry, if it fails. Retry and Restart call
+`onStartCall` again, and an ended call can't be rejoined, so a function suits it:
 
 ```kotlin
 val call = TouchpointVoiceCall(voiceSession, voice, onStartCall = {
-    voiceSession.startVoice(myService.startVoice())   // a new contact: fresh VoiceContactCredentials
+    voiceSession.startVoice { myService.startVoice() }   // fresh VoiceContactCredentials each call
 })
 ```
 

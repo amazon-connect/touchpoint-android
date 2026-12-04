@@ -62,6 +62,10 @@
     <string name="touchpoint_action_open_link">Open link: %1$s</string>
     <!-- The inline error row, worded as Touchpoint web's for a dropped connection. -->
     <string name="touchpoint_problem_banner">Connection lost. Please try again.</string>
+    <!-- The inline error row for a contact that never connected: its start failed, or its first connect.
+         Web's "Failed to connect", which it leaves in English; web adds the error's own message, which
+         is not the customer's to read. -->
+    <string name="touchpoint_problem_connect_failed">Failed to connect. Please try again.</string>
     <string name="touchpoint_problem_dismiss">Dismiss</string>
 
     <!-- Senders -->

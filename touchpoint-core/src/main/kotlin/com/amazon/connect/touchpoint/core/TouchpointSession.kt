@@ -104,8 +104,9 @@ public class TouchpointSession(
     @Volatile public var onIncomingMessages: ((IncomingMessages) -> Unit)? = null
 
     /**
-     * The current contact's id. Stays set after an end so the ended conversation remains addressable;
-     * [isActive] is the test for "something is on the wire".
+     * The current contact's id. Stays set after an end so the ended conversation remains addressable,
+     * until the next start begins; `null` while a start's credentials resolve, and after a start that
+     * failed. [isActive] is the test for "something is on the wire".
      */
     @Volatile public var contactId: String? = null
         private set
@@ -182,7 +183,15 @@ public class TouchpointSession(
         }
     }
 
-    /** Start a chat contact. Throws if a contact is already active. */
+    /**
+     * Start a chat contact, through the host's [TouchpointBackend]. Throws if a contact is already
+     * active.
+     *
+     * [state] is `Connecting` from the call, while the backend answers, as well as while the chat
+     * connects. If the backend fails there is no contact: [state] goes back to `Idle`, the error is on
+     * [events] as [ContactEvent.Failed], and is thrown. An [end] while the backend answers wins: the
+     * contact it then names is never connected, and this throws.
+     */
     public suspend fun startChat(request: ChatContactRequest): Unit = start(Modality.CHAT) { broker.startChatContact(request) }
 
     /**
@@ -200,7 +209,20 @@ public class TouchpointSession(
      */
     public suspend fun startChat(credentials: ChatContactCredentials): Unit = start(Modality.CHAT) { broker.adoptChatContact(credentials) }
 
-    /** Start an outbound voice contact. Throws if a contact is already active. */
+    /**
+     * Start a chat contact with credentials the host resolves itself: web's `details` given as a
+     * function, without implementing [TouchpointBackend]. [credentials] is called once per start, its
+     * result taken as the value overload takes one — the backend is not called, credentials whose
+     * [ChatContactCredentials.expiresAt] is not after now are refused — and [state] is `Connecting`
+     * while it runs. What it throws fails the start as the backend's would: back to `Idle`, the error
+     * on [events] and thrown, a foreign exception as [TouchpointException.CredentialVendingFailed].
+     */
+    public suspend fun startChat(credentials: suspend () -> ChatContactCredentials): Unit = start(Modality.CHAT) { broker.adoptChatContact(credentials) }
+
+    /**
+     * Start an outbound voice contact, through the host's [TouchpointBackend]. Throws if a contact is
+     * already active. `Connecting` while the backend answers, and its failure, as [startChat]'s.
+     */
     public suspend fun startVoice(request: VoiceContactRequest): Unit = start(Modality.VOICE) { broker.startVoiceContact(request) }
 
     /**
@@ -215,6 +237,13 @@ public class TouchpointSession(
      * is not after now throw [TouchpointException.InvalidConfiguration] before anything connects.
      */
     public suspend fun startVoice(credentials: VoiceContactCredentials): Unit = start(Modality.VOICE) { broker.adoptVoiceContact(credentials) }
+
+    /**
+     * Start a voice contact with credentials the host resolves itself: web's `voiceDetails` given as a
+     * function, without implementing [TouchpointBackend]. As the chat's function overload: called once
+     * per start, the backend not called, expired credentials refused, `Connecting` while it runs.
+     */
+    public suspend fun startVoice(credentials: suspend () -> VoiceContactCredentials): Unit = start(Modality.VOICE) { broker.adoptVoiceContact(credentials) }
 
     /** End the contact. Retains the conversation; queued messages become `FAILED`. */
     public suspend fun end(): Unit =
@@ -688,38 +717,74 @@ public class TouchpointSession(
             claimStart()
             val transport: ContactTransport
             val credentials: ExpiringCredentials
+            val generation: Long
             try {
                 transport = transports[modality] ?: throw TouchpointException.InvalidConfiguration("no transport registered for ${modality.rawValue}")
-                credentials = vend()
-                val id = contactIdOf(credentials)
-                try {
-                    persisting { store.upsertConversation(id, modality) }
-                } catch (e: Throwable) {
-                    // The broker has already persisted the token; with no conversation row nothing
-                    // would ever reap it.
-                    withContext(NonCancellable) { hostCallback { broker.forgetContactCredentials(id) } }
-                    throw e
-                }
-                contactId = id
+                // The new contact begins here, before its credentials resolve, so the UI says
+                // Connecting for the backend's round trip too, as web's `initSession` does while it
+                // awaits `details`. Nothing of the last contact carries over; it has no id yet.
+                contactGeneration++
+                generation = contactGeneration
+                contactId = null
                 this.modality = modality
-                this.credentials = credentials
-                this.transport = transport
                 participants = ParticipantSet()
                 attempt = 0
                 reconnectStarted = null // a new contact gets a fresh reconnection budget
-                contactGeneration++
                 replay.clear() // a new contact starts a new replay
                 authenticationCard = null
                 // Dispatch is per contact. A fresh contact has no participants, so inheriting the
                 // previous one's suspension would leave Live Sync off with nothing to re-enable it.
                 gate = Gate(DispatchState.ENABLED, null)
                 setState(ContactState.Connecting)
+                try {
+                    credentials = vend()
+                    val id = contactIdOf(credentials)
+                    if (generation == contactGeneration) {
+                        try {
+                            persisting { store.upsertConversation(id, modality) }
+                        } catch (e: Throwable) {
+                            // The broker has already persisted the token; with no conversation row nothing
+                            // would ever reap it.
+                            withContext(NonCancellable) { hostCallback { broker.forgetContactCredentials(id) } }
+                            throw e
+                        }
+                    }
+                    if (generation != contactGeneration) {
+                        // end() won while the credentials resolved or the row was written: the contact
+                        // they name is never connected, and the token the broker kept for it goes.
+                        withContext(NonCancellable) { hostCallback { broker.forgetContactCredentials(id) } }
+                        throw TouchpointException.InvalidConfiguration("the contact was ended before it connected")
+                    }
+                    contactId = id
+                } catch (e: Throwable) {
+                    abandonStart(generation, e)
+                    throw e
+                }
+                this.credentials = credentials
+                this.transport = transport
             } finally {
                 starting = false
             }
             startPump(transport)
-            connectOrFail(transport, credentials, contactGeneration)
+            connectOrFail(transport, credentials, generation)
         }
+
+    /**
+     * A start whose credentials never came — the backend or the host's function threw, they had
+     * expired, the store refused the row — made no contact: back to `Idle`, not `Ended`, with the
+     * failure on the stream for the UI, as web shows "Failed to connect". Nothing when an end() has
+     * already moved on from this start, nor for the caller's own cancellation, which is no failure.
+     */
+    private suspend fun abandonStart(
+        generation: Long,
+        error: Throwable,
+    ) {
+        if (generation != contactGeneration) return
+        val ownCancellation = error is CancellationException && !currentCoroutineContext().isActive
+        if (!ownCancellation) emit(ContactEvent.Failed(error as? TouchpointException ?: TouchpointException.CredentialVendingFailed(typeName(error))))
+        modality = null
+        setState(ContactState.Idle)
+    }
 
     /**
      * A connect failure is thrown to the caller because there is one; the stream also sees the

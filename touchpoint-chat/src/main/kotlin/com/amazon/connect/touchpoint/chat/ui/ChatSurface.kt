@@ -306,7 +306,7 @@ private fun Surface(
     // through the one live region, after the model's own announcements.
     val spoken = remember { mutableStateListOf<String>() }
     val sendFailed = stringResource(R.string.touchpoint_composer_send_failed)
-    val errorText = stringResource(R.string.touchpoint_problem_banner)
+    val errorText = stringResource(problemText(state.connectFailed))
     val endedText = stringResource(R.string.touchpoint_notice_ended)
     val shareTitle = stringResource(R.string.touchpoint_transcript_share_title)
     val connectingText = stringResource(R.string.touchpoint_status_connecting)
@@ -949,7 +949,7 @@ private fun Transcript(
                 }
                 if (state.problem) {
                     val top = gap()
-                    item(key = "problem") { Box(Modifier.padding(top = top)) { ErrorRow(onDismiss = actions.dismissProblem) } }
+                    item(key = "problem") { Box(Modifier.padding(top = top)) { ErrorRow(state.connectFailed, onDismiss = actions.dismissProblem) } }
                 }
                 if (state.ended) {
                     val top = gap()
@@ -981,7 +981,7 @@ private fun NoticeRow(notice: TranscriptNotice) {
         TranscriptNotice.Kind.AGENT_JOINED -> Notice(stringResource(R.string.touchpoint_notice_agent_joined))
         TranscriptNotice.Kind.AGENT_LEFT -> Notice(stringResource(R.string.touchpoint_notice_agent_left))
         // Web's Failure response: its error message, left in the transcript where the drop happened.
-        TranscriptNotice.Kind.CONNECTION_LOST -> ErrorRow(onDismiss = null)
+        TranscriptNotice.Kind.CONNECTION_LOST -> ErrorRow(connectFailed = false, onDismiss = null)
     }
 }
 
@@ -1495,14 +1495,20 @@ private fun Shimmer(label: String) {
 
 /**
  * A failure, inline: web's error Banner (1.0.5-6). Tapping dismisses, where there is something to
- * dismiss: a drop's notice stays.
+ * dismiss: a drop's notice stays. [connectFailed]: the contact was never made, in web's words for it.
  */
 @Composable
-private fun ErrorRow(onDismiss: (() -> Unit)?) {
+private fun ErrorRow(
+    connectFailed: Boolean,
+    onDismiss: (() -> Unit)?,
+) {
     val dismiss = stringResource(R.string.touchpoint_problem_dismiss)
     val tap = if (onDismiss != null) Modifier.clickable(onClickLabel = dismiss, role = Role.Button, onClick = onDismiss) else Modifier
-    TouchpointBanner(TouchpointBannerType.ERROR, stringResource(R.string.touchpoint_problem_banner), Modifier.clip(RoundedCornerShape(LocalTouchpointTheme.current.outerRadius)).then(tap))
+    TouchpointBanner(TouchpointBannerType.ERROR, stringResource(problemText(connectFailed)), Modifier.clip(RoundedCornerShape(LocalTouchpointTheme.current.outerRadius)).then(tap))
 }
+
+/** Web's two failures: a contact never made ("Failed to connect"), and one whose connection dropped. */
+private fun problemText(connectFailed: Boolean): Int = if (connectFailed) R.string.touchpoint_problem_connect_failed else R.string.touchpoint_problem_banner
 
 // Input
 

@@ -125,6 +125,9 @@ public class CredentialBroker(
         return credentials
     }
 
+    /** [adoptChatContact] for credentials the host resolves itself: what [source] throws is a vend failure. */
+    internal suspend fun adoptChatContact(source: suspend () -> ChatContactCredentials): ChatContactCredentials = adoptChatContact(vend { source() })
+
     /** The persisted chat credentials for a contact started on this device, if still held. */
     public suspend fun storedChatCredentials(contactId: String): ChatContactCredentials? {
         val data = ignoringFailure { secureStore.get(contactKey(contactId)) } ?: return null
@@ -146,6 +149,9 @@ public class CredentialBroker(
      * called. Credentials that have already expired are refused.
      */
     internal fun adoptVoiceContact(credentials: VoiceContactCredentials): VoiceContactCredentials = credentials.also(::refuseIfExpired)
+
+    /** [adoptVoiceContact] for credentials the host resolves itself: what [source] throws is a vend failure. */
+    internal suspend fun adoptVoiceContact(source: suspend () -> VoiceContactCredentials): VoiceContactCredentials = adoptVoiceContact(vend { source() })
 
     // Live Sync credentials — cached and coalesced
 
