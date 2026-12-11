@@ -16,6 +16,12 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
 - `startChat { … }` and `startVoice { … }` take a function that returns the credentials: web's
   `details` and `voiceDetails` given as a function, without implementing `TouchpointBackend`. It is
   called once per start, and its result is taken as the value form's is.
+- `TouchpointChatOptions.languageCode`: the language of the SDK's own words (web's `languageCode`),
+  over the device's. A language the SDK has no words for falls back to English.
+- `TouchpointChatCopy` covers web's `copy` beyond the end confirmation, with web's names and nesting:
+  the transfer notice, the restart, start-new, download, end and send labels, `authentication`,
+  `participants`, `messageStatus`, `guide` and `announcements`. Each field is optional on its own.
+- `TouchpointChatOptions.copyOverrides`: any other SDK string, by its resource name.
 
 ### Changed
 
@@ -30,6 +36,8 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
   its start failed, or its first connect did — and "Connection lost" only for one that had.
 - `end()` while a start's credentials resolve ends it: the session is `Ended`, the contact those
   credentials name is never connected, and the start throws `InvalidConfiguration`.
+- `TouchpointChatCopy`'s constructor takes the new fields after `endConversationConfirm`, so a call
+  that passes it by position still compiles. Code compiled against 0.1.x needs a rebuild.
 
 ## [0.1.1] - 2026-11-11
 

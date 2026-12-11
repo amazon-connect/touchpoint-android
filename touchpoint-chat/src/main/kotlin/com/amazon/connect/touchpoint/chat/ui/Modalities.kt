@@ -51,7 +51,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
@@ -160,7 +159,7 @@ private fun CardView(
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
     val shape = RoundedCornerShape(theme.innerRadius)
-    val selectedLabel = stringResource(R.string.touchpoint_modality_selected)
+    val selectedLabel = touchpointString(R.string.touchpoint_modality_selected)
     Column(
         Modifier
             .widthIn(max = maxWidth)
@@ -267,9 +266,9 @@ private fun DateInput(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shown = date?.let { LocalDate.parse(it) }?.let { "%02d / %02d / %04d".format(it.monthValue, it.dayOfMonth, it.year) }
-        val placeholder = stringResource(R.string.touchpoint_modality_date_placeholder)
+        val placeholder = touchpointString(R.string.touchpoint_modality_date_placeholder)
         // One stop for TalkBack: the picker, with the date (or the placeholder) as its state.
-        IconButton(TouchpointIcons.Date, stringResource(R.string.touchpoint_modality_open_date_picker), if (enabled) ::open else null, state = shown ?: placeholder)
+        IconButton(TouchpointIcons.Date, touchpointString(R.string.touchpoint_modality_open_date_picker), if (enabled) ::open else null, state = shown ?: placeholder)
         // The date's slashes are quieter than its numbers: `primary20`.
         BasicText(
             withQuietSlashes(shown ?: placeholder, theme.primary20),
@@ -278,7 +277,7 @@ private fun DateInput(
         )
         val send = date?.takeIf { enabled }?.let { d -> save?.action(actions, d, d) }
         // The composer's Send, as the guide's; its own name: beside the composer's, TalkBack heard two "Send message"s.
-        IconButton(TouchpointIcons.Send, stringResource(R.string.touchpoint_modality_date_send), send, kind = IconKind.MAIN)
+        IconButton(TouchpointIcons.Send, touchpointString(R.string.touchpoint_modality_date_send), send, kind = IconKind.MAIN)
     }
 }
 
@@ -291,7 +290,7 @@ private fun DateInput(
 private fun Video(data: JsonObject) {
     val theme = LocalTouchpointTheme.current
     val url = data.text("url")?.takeIf { it.startsWith("https://") } ?: return
-    val play = stringResource(R.string.touchpoint_modality_play_video)
+    val play = touchpointString(R.string.touchpoint_modality_play_video)
     val poster = data.text("previewImageUrl")
     // Web's DefaultVideo: the poster and its play button until a tap, then the video in the card,
     // with its controls, playing — an HLS stream or a file, as web's player takes.
@@ -395,9 +394,9 @@ internal fun GuideCard(
         }
     }
     val resolved = view?.getOrNull()
-    val title = guideTitle(resolved, summary.heading) ?: stringResource(R.string.touchpoint_guide_default_title)
+    val title = guideTitle(resolved, summary.heading) ?: touchpointString(R.string.touchpoint_guide_default_title)
     val statusText =
-        stringResource(
+        touchpointString(
             when (status) {
                 GuideStatus.NOT_STARTED -> R.string.touchpoint_guide_not_started
                 GuideStatus.IN_PROGRESS -> R.string.touchpoint_guide_in_progress
@@ -427,7 +426,7 @@ internal fun GuideCard(
         }
         Column(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                BasicText(stringResource(R.string.touchpoint_guide_label), style = theme.text(theme.primary60, metrics.captionText, metrics.captionLineHeight), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(touchpointString(R.string.touchpoint_guide_label), style = theme.text(theme.primary60, metrics.captionText, metrics.captionLineHeight), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val (badge, ink) =
                     when (status) {
                         GuideStatus.NOT_STARTED -> theme.primary10 to theme.primary60
@@ -438,8 +437,8 @@ internal fun GuideCard(
                 BasicText(statusText, Modifier.clip(CircleShape).background(badge).padding(horizontal = metrics.smallGap), style = theme.text(ink, metrics.captionText, metrics.captionLineHeight))
             }
             when {
-                resolving && view == null -> BasicText(stringResource(R.string.touchpoint_guide_loading), style = theme.text(theme.primary60, metrics.bodyText, metrics.bodyLineHeight))
-                resolving && resolved == null -> BasicText(stringResource(R.string.touchpoint_guide_error), style = theme.text(theme.errorPrimary, metrics.bodyText, metrics.bodyLineHeight))
+                resolving && view == null -> BasicText(touchpointString(R.string.touchpoint_guide_loading), style = theme.text(theme.primary60, metrics.bodyText, metrics.bodyLineHeight))
+                resolving && resolved == null -> BasicText(touchpointString(R.string.touchpoint_guide_error), style = theme.text(theme.errorPrimary, metrics.bodyText, metrics.bodyLineHeight))
                 else -> {
                     BasicText(title, style = theme.text(theme.primary, metrics.bodyText, metrics.bodyLineHeight))
                     summary.subheading?.takeIf { it.isNotBlank() }?.let { BasicText(it, style = theme.text(theme.primary60, metrics.smallText, metrics.smallLineHeight)) }

@@ -2,6 +2,7 @@
 
 package com.amazon.connect.touchpoint.voice
 
+import com.amazon.connect.touchpoint.chat.ui.touchpointString
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -88,8 +88,8 @@ internal fun LiveCall(
             Orb(brand)
             val status =
                 when {
-                    call.reconnecting -> stringResource(R.string.touchpoint_call_reconnecting)
-                    call.interrupted -> stringResource(R.string.touchpoint_call_interrupted)
+                    call.reconnecting -> touchpointString(R.string.touchpoint_call_reconnecting)
+                    call.interrupted -> touchpointString(R.string.touchpoint_call_interrupted)
                     else -> null
                 }
             // Spoken when it changes by the view's announcer; here for the eye, and for TalkBack to find.
@@ -107,18 +107,18 @@ internal fun LiveCall(
                 // The guide's subtle button, its glyph saying whether it is on; one label, "Voice".
                 IconButton(
                     if (call.muted) TouchpointIcons.MicOff else TouchpointIcons.Mic,
-                    stringResource(R.string.touchpoint_voice_microphone),
+                    touchpointString(R.string.touchpoint_voice_microphone),
                     onMicrophone,
                     kind = IconKind.SUBTLE,
-                    state = stringResource(if (call.muted) R.string.touchpoint_voice_off else R.string.touchpoint_voice_on),
+                    state = touchpointString(if (call.muted) R.string.touchpoint_voice_off else R.string.touchpoint_voice_on),
                 )
             }
             IconButton(
                 if (call.speakersOn) TouchpointIcons.Volume else TouchpointIcons.VolumeOff,
-                stringResource(R.string.touchpoint_voice_speakers),
+                touchpointString(R.string.touchpoint_voice_speakers),
                 onSpeakers,
                 kind = IconKind.SUBTLE,
-                state = stringResource(if (call.speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
+                state = touchpointString(if (call.speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
             )
             ShareScreenButton(call.screenShare, onShareScreen, onStopSharing)
         }
@@ -128,7 +128,7 @@ internal fun LiveCall(
 /** Where a call is heard, named for the customer: a headset by its own name, the phone's by what it is. */
 @Composable
 internal fun outputName(output: VoiceOutput): String =
-    output.name ?: stringResource(
+    output.name ?: touchpointString(
         when (output.kind) {
             VoiceOutput.Kind.SPEAKER -> R.string.touchpoint_call_output_speaker
             VoiceOutput.Kind.EARPIECE -> R.string.touchpoint_call_output_earpiece
@@ -158,7 +158,7 @@ private fun Orb(brand: Painter?) {
 /** Web's end of a call: the glyph in primary20, "The conversation has ended", and what to do now. */
 @Composable
 internal fun CallEnded() {
-    StateScreen(stringResource(R.string.touchpoint_voice_ended_title), stringResource(R.string.touchpoint_voice_ended_body))
+    StateScreen(touchpointString(R.string.touchpoint_voice_ended_title), touchpointString(R.string.touchpoint_voice_ended_body))
 }
 
 /** Web's FullscreenError, and its Retry bar under it. */
@@ -168,9 +168,9 @@ internal fun CallFailed(onRetry: (() -> Unit)?) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             StateScreen(
-                stringResource(R.string.touchpoint_voice_error_title),
-                stringResource(R.string.touchpoint_voice_error_body),
-                stringResource(R.string.touchpoint_voice_error_hint),
+                touchpointString(R.string.touchpoint_voice_error_title),
+                touchpointString(R.string.touchpoint_voice_error_body),
+                touchpointString(R.string.touchpoint_voice_error_hint),
             )
         }
         Box(
@@ -178,7 +178,7 @@ internal fun CallFailed(onRetry: (() -> Unit)?) {
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.widthIn(max = TouchpointMetrics.contentMaxWidth)) {
-                RowButton(stringResource(R.string.touchpoint_voice_retry), TouchpointIcons.Restart, onRetry)
+                RowButton(touchpointString(R.string.touchpoint_voice_retry), TouchpointIcons.Restart, onRetry)
             }
         }
     }
@@ -223,16 +223,16 @@ internal fun CallAnnouncer(
     val metrics = TouchpointMetrics.current()
     val queue = remember { mutableStateListOf<String>() }
     var spoken by remember { mutableStateOf("") }
-    val calling = stringResource(R.string.touchpoint_call_connecting)
-    val connected = stringResource(R.string.touchpoint_call_connected)
-    val reconnecting = stringResource(R.string.touchpoint_call_reconnecting)
-    val onHold = stringResource(R.string.touchpoint_call_interrupted)
-    val resumed = stringResource(R.string.touchpoint_call_resumed)
-    val ended = stringResource(R.string.touchpoint_call_ended)
-    val failedText = stringResource(R.string.touchpoint_call_failed)
-    val muted = stringResource(R.string.touchpoint_call_muted)
-    val unmuted = stringResource(R.string.touchpoint_call_unmuted)
-    val route = call.output?.let { stringResource(R.string.touchpoint_call_route, outputName(it)) }
+    val calling = touchpointString(R.string.touchpoint_call_connecting)
+    val connected = touchpointString(R.string.touchpoint_call_connected)
+    val reconnecting = touchpointString(R.string.touchpoint_call_reconnecting)
+    val onHold = touchpointString(R.string.touchpoint_call_interrupted)
+    val resumed = touchpointString(R.string.touchpoint_call_resumed)
+    val ended = touchpointString(R.string.touchpoint_call_ended)
+    val failedText = touchpointString(R.string.touchpoint_call_failed)
+    val muted = touchpointString(R.string.touchpoint_call_muted)
+    val unmuted = touchpointString(R.string.touchpoint_call_unmuted)
+    val route = call.output?.let { touchpointString(R.string.touchpoint_call_route, outputName(it)) }
     val voice = modality == Modality.VOICE
     // Each a change from what was, never the first value: opening on a live call announces nothing old.
     Changed(voice && state == ContactState.Connecting) { _, now -> if (now) queue += calling }
@@ -244,9 +244,9 @@ internal fun CallAnnouncer(
     Changed(call.muted to call.interrupted) { (_, wasHeld), (m, held) -> if (!held && !wasHeld) queue += if (m) muted else unmuted }
     Changed(route) { _, r -> if (r != null) queue += r }
     Changed(failed || state is ContactState.Ended) { _, now -> if (now) queue += if (failed) failedText else ended }
-    val shareAvailable = stringResource(R.string.touchpoint_call_share_available)
-    val shareStarted = stringResource(R.string.touchpoint_call_share_started)
-    val shareStopped = stringResource(R.string.touchpoint_call_share_stopped)
+    val shareAvailable = touchpointString(R.string.touchpoint_call_share_available)
+    val shareStarted = touchpointString(R.string.touchpoint_call_share_started)
+    val shareStopped = touchpointString(R.string.touchpoint_call_share_stopped)
     Changed(call.screenShare) { old, now ->
         val wasSharing = old == ScreenShareState.SHARING
         when {
@@ -306,9 +306,9 @@ internal fun ShareScreenButton(
     when (state) {
         ScreenShareState.UNAVAILABLE -> Unit
         // The guide's subtle buttons beside the call's others; the main one while the agent sees the screen.
-        ScreenShareState.AVAILABLE -> IconButton(TouchpointIcons.ScreenShare, stringResource(R.string.touchpoint_call_share_screen), onShare, kind = IconKind.SUBTLE)
-        ScreenShareState.STARTING -> IconButton(TouchpointIcons.ScreenShare, stringResource(R.string.touchpoint_call_share_screen), null, kind = IconKind.SUBTLE)
-        ScreenShareState.SHARING -> IconButton(TouchpointIcons.ScreenShare, stringResource(R.string.touchpoint_call_stop_sharing), onStop, kind = IconKind.MAIN)
+        ScreenShareState.AVAILABLE -> IconButton(TouchpointIcons.ScreenShare, touchpointString(R.string.touchpoint_call_share_screen), onShare, kind = IconKind.SUBTLE)
+        ScreenShareState.STARTING -> IconButton(TouchpointIcons.ScreenShare, touchpointString(R.string.touchpoint_call_share_screen), null, kind = IconKind.SUBTLE)
+        ScreenShareState.SHARING -> IconButton(TouchpointIcons.ScreenShare, touchpointString(R.string.touchpoint_call_stop_sharing), onStop, kind = IconKind.MAIN)
     }
 }
 
@@ -323,7 +323,7 @@ internal fun ShareConfirmation(
 ) {
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
-    val title = stringResource(R.string.touchpoint_call_share_title)
+    val title = touchpointString(R.string.touchpoint_call_share_title)
     val density = LocalDensity.current
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalTouchpointTheme provides theme, LocalDensity provides density) {
@@ -342,10 +342,10 @@ internal fun ShareConfirmation(
                 verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
             ) {
                 BasicText(title, Modifier.semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
-                BasicText(stringResource(R.string.touchpoint_call_share_body), style = theme.text(theme.primary, metrics.smallText, metrics.smallLineHeight))
+                BasicText(touchpointString(R.string.touchpoint_call_share_body), style = theme.text(theme.primary, metrics.smallText, metrics.smallLineHeight))
                 Column(verticalArrangement = Arrangement.spacedBy(metrics.smallGap)) {
-                    RowButton(stringResource(R.string.touchpoint_call_share_confirm), TouchpointIcons.ScreenShare, onShare)
-                    RowButton(stringResource(R.string.touchpoint_call_share_cancel), TouchpointIcons.Close, onCancel)
+                    RowButton(touchpointString(R.string.touchpoint_call_share_confirm), TouchpointIcons.ScreenShare, onShare)
+                    RowButton(touchpointString(R.string.touchpoint_call_share_cancel), TouchpointIcons.Close, onCancel)
                 }
             }
         }

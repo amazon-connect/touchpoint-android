@@ -2,6 +2,7 @@
 
 package com.amazon.connect.touchpoint.voice
 
+import com.amazon.connect.touchpoint.chat.ui.touchpointString
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
@@ -13,7 +14,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.amazon.connect.touchpoint.chat.ui.IconButton
 import com.amazon.connect.touchpoint.chat.ui.IconKind
@@ -69,9 +69,9 @@ public fun TouchpointVoiceRail(
     CompositionLocalProvider(LocalTouchpointTheme provides theme, com.amazon.connect.touchpoint.chat.ui.LocalChatOptions provides options) {
         val rail: @Composable (@Composable () -> Unit) -> Unit = { handle ->
             Controls(wide = !vertical, handle = handle) {
-                if (onOpenChat != null) IconButton(TouchpointIcons.Chat, stringResource(R.string.touchpoint_call_open_chat), onOpenChat)
-                if (onMenu != null) IconButton(TouchpointIcons.Menu, stringResource(R.string.touchpoint_call_menu), onMenu)
-                CallButtons(live, now, voice, vertical = vertical, onShare = { confirmShare = true }, onClose = call::end, closeLabel = stringResource(R.string.touchpoint_mini_close))
+                if (onOpenChat != null) IconButton(TouchpointIcons.Chat, touchpointString(R.string.touchpoint_call_open_chat), onOpenChat)
+                if (onMenu != null) IconButton(TouchpointIcons.Menu, touchpointString(R.string.touchpoint_call_menu), onMenu)
+                CallButtons(live, now, voice, vertical = vertical, onShare = { confirmShare = true }, onClose = call::end, closeLabel = touchpointString(R.string.touchpoint_mini_close))
             }
         }
         Box {

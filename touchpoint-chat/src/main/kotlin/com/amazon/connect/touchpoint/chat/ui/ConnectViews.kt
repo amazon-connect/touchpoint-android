@@ -43,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
@@ -141,7 +140,7 @@ internal fun GuideModal(
                             Modifier.weight(1f).semantics { heading() },
                             style = theme.text(theme.primary, metrics.bodyText, metrics.bodyLineHeight).copy(fontWeight = FontWeight.SemiBold),
                         )
-                        IconButton(TouchpointIcons.Close, stringResource(R.string.touchpoint_guide_close), onClose)
+                        IconButton(TouchpointIcons.Close, touchpointString(R.string.touchpoint_guide_close), onClose)
                     }
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         if (instanceUrl != null) {
@@ -159,10 +158,10 @@ internal fun GuideModal(
                             )
                         }
                         when (state) {
-                            RendererState.LOADING -> Loading(stringResource(R.string.touchpoint_guide_loading))
+                            RendererState.LOADING -> Loading(touchpointString(R.string.touchpoint_guide_loading))
                             RendererState.FAILED ->
                                 BasicText(
-                                    stringResource(R.string.touchpoint_guide_error),
+                                    touchpointString(R.string.touchpoint_guide_error),
                                     Modifier.padding(metrics.inset),
                                     style = theme.text(theme.errorPrimary, metrics.bodyText, metrics.bodyLineHeight).copy(textAlign = TextAlign.Center),
                                 )

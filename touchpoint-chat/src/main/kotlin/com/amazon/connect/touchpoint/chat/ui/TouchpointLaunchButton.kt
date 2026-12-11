@@ -1,3 +1,5 @@
+@file:OptIn(InternalTouchpointUi::class)
+
 package com.amazon.connect.touchpoint.chat.ui
 
 import androidx.compose.foundation.Image
@@ -23,7 +25,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +56,7 @@ public fun TouchpointLaunchButton(
     CompositionLocalProvider(LocalTouchpointTheme provides theme) {
         val metrics = TouchpointMetrics.current()
         val shape = RoundedCornerShape(percent = 50)
-        val spoken = label ?: stringResource(R.string.touchpoint_header_title)
+        val spoken = label ?: touchpointString(R.string.touchpoint_header_title)
         Row(
             modifier
                 .dropShadow(shape, Shadow(TouchpointMetrics.floatingShadow, Color.Black.copy(alpha = TouchpointMetrics.FLOATING_SHADOW_ALPHA)))

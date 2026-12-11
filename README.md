@@ -369,8 +369,7 @@ fun SupportButton(session: TouchpointSession) {
   closes the settings, then runs the row.
 - **Ending asks first.** With `addedElements = setOf(TouchpointAddedElement.HEADER_CLOSE)`, the
   header's close on a live conversation shows a confirmation card over the panel; End conversation
-  ends it and closes the chat. Its words are yours to set with
-  `TouchpointChatOptions(copy = TouchpointChatCopy(…))`.
+  ends it and closes the chat. Its words are yours to set with `copy.endConversationConfirm`.
 - **`headerNotice`** is a line under the header, for words the customer must see, such as "This
   chat is recorded."
 
@@ -403,10 +402,31 @@ TouchpointChatView(session, onStartConversation = { session.startChat { myServic
   `Dark` or `system()`, and set a brand with `withAccent(color)`.
 - `TouchpointChatOptions` matches the web SDK's options: bubbles, participant names and avatars,
   timestamps, the welcome screen, the header's brand, title, style and notice, `hiddenElements`,
-  `addedElements`, `icons`, `copy` and `attachmentsEnabled`.
-- The SDK's text is Android string resources, all prefixed `touchpoint_`. A string your app
-  redefines wins. The SDK ships English and the web SDK's eleven other languages, and follows the
-  device language.
+  `addedElements`, `icons`, `copy`, `languageCode` and `attachmentsEnabled`.
+- **Words and language**, as web's `copy` and `languageCode`:
+  - `languageCode` sets the language of the SDK's own words, such as `"fr-CA"` or `"ja"`. Left
+    `null`, it follows the device. The SDK ships English and the web SDK's eleven other languages; any
+    other language falls back to English.
+  - `copy = TouchpointChatCopy(…)` uses web's names and nesting, and every part is optional, down to
+    one field of a group: `TouchpointChatCopy(endConversationConfirm = EndConversationConfirm(title =
+    "Leave?"))` changes the title only, and the rest stays in `languageCode`'s language. You
+    translate what you set.
+  - `copyOverrides` sets any other SDK string by its resource name, for words web's `copy` has no
+    name for: `mapOf("touchpoint_call_ended" to "Thanks for calling")`. Strings that take values keep
+    their placeholders (`%1$s`). Where `copy` and `copyOverrides` set the same string, `copy` wins.
+  - The names are the `touchpoint_` strings in `touchpoint-ui`'s `res/values/strings.xml`. A string
+    your app redefines in its own resources still wins over the SDK's, as before.
+
+  ```kotlin
+  TouchpointChatOptions(
+      languageCode = "fr-CA",
+      copy = TouchpointChatCopy(
+          escalationNotice = "Un conseiller s'est joint à la conversation",
+          participants = TouchpointChatCopy.Participants(bot = "Ava"),
+      ),
+      copyOverrides = mapOf("touchpoint_call_ended" to "Appel terminé, merci"),
+  )
+  ```
 
 **Connect setup**
 

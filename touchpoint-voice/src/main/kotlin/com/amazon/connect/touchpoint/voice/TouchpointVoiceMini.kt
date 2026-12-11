@@ -2,6 +2,7 @@
 
 package com.amazon.connect.touchpoint.voice
 
+import com.amazon.connect.touchpoint.chat.ui.touchpointString
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -32,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -148,14 +148,14 @@ private fun VoiceMini(
                     }
                 control.failed ->
                     Panel(onClose = close) {
-                        MiniError(stringResource(R.string.touchpoint_voice_mini_error))
-                        TextControl(stringResource(R.string.touchpoint_voice_retry)) { control.call(true) }
+                        MiniError(touchpointString(R.string.touchpoint_voice_mini_error))
+                        TextControl(touchpointString(R.string.touchpoint_voice_retry)) { control.call(true) }
                     }
-                state is ContactState.Ended -> Panel(onClose = close) { MiniText(stringResource(R.string.touchpoint_voice_mini_ended)) }
+                state is ContactState.Ended -> Panel(onClose = close) { MiniText(touchpointString(R.string.touchpoint_voice_mini_ended)) }
                 else ->
                     Controls(wide, handle) {
                         options.brandIcon?.let { BrandImage(it, TouchpointMetrics.brandIcon) }
-                        CallButtons(live, call, voice, vertical = !wide, onShare = { confirmShare = true }, onClose = close, closeLabel = stringResource(R.string.touchpoint_mini_close))
+                        CallButtons(live, call, voice, vertical = !wide, onShare = { confirmShare = true }, onClose = close, closeLabel = touchpointString(R.string.touchpoint_mini_close))
                     }
             }
         }
@@ -233,20 +233,20 @@ internal fun CallButtons(
             if (call.userSpeaking) VolumeRing(call.userVolume, ring)
             IconButton(
                 if (call.muted) TouchpointIcons.MicOff else TouchpointIcons.Mic,
-                stringResource(R.string.touchpoint_voice_mini_microphone),
+                touchpointString(R.string.touchpoint_voice_mini_microphone),
                 { voice.setMuted(!call.muted) },
                 kind = IconKind.SUBTLE,
-                state = stringResource(if (call.muted) R.string.touchpoint_voice_off else R.string.touchpoint_voice_on),
+                state = touchpointString(if (call.muted) R.string.touchpoint_voice_off else R.string.touchpoint_voice_on),
             )
         }
         Box(contentAlignment = Alignment.Center) {
             if (call.agentSpeaking) VolumeRing(call.agentVolume, ring)
             IconButton(
                 if (call.speakersOn) TouchpointIcons.Volume else TouchpointIcons.VolumeOff,
-                stringResource(R.string.touchpoint_voice_speakers),
+                touchpointString(R.string.touchpoint_voice_speakers),
                 { voice.setSpeakersOn(!call.speakersOn) },
                 kind = IconKind.SUBTLE,
-                state = stringResource(if (call.speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
+                state = touchpointString(if (call.speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
             )
         }
         ShareScreenButton(call.screenShare, onShare, voice::stopScreenShare)
@@ -258,7 +258,7 @@ internal fun CallButtons(
             contentAlignment = Alignment.Center,
         ) { Loader() }
     }
-    IconButton(TouchpointIcons.Close, closeLabel, onClose, kind = IconKind.ERROR, clickLabel = stringResource(R.string.touchpoint_call_end_action))
+    IconButton(TouchpointIcons.Close, closeLabel, onClose, kind = IconKind.ERROR, clickLabel = touchpointString(R.string.touchpoint_call_end_action))
 }
 
 /** Web's VoiceMiniPanel: up to 360 wide, its close on the right, then what it has to say. */
@@ -281,7 +281,7 @@ private fun Panel(
         verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            IconButton(TouchpointIcons.Close, stringResource(R.string.touchpoint_mini_close), onClose)
+            IconButton(TouchpointIcons.Close, touchpointString(R.string.touchpoint_mini_close), onClose)
         }
         content()
     }
