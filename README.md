@@ -685,6 +685,7 @@ Once the contact exists, bind a client to it and wrap your root in the declarati
 val client = LiveSyncClient(
     LiveSyncConfiguration(region = "us-west-2", conversationId = contactId, channel = LiveSyncChannel.from(Locale.getDefault())),
     credentials = broker,
+    sessionKeyStore = AndroidStores.secureStore(context), // keeps the session key across a relaunch
 )
 client.attach(chatOrVoiceSession)
 val aggregator = TouchpointActionAggregator(client)
