@@ -4,6 +4,7 @@ import com.amazon.connect.touchpoint.core.LiveSyncChannel
 import com.amazon.connect.touchpoint.core.LiveSyncCredentialSource
 import com.amazon.connect.touchpoint.core.LiveSyncCredentials
 import com.amazon.connect.touchpoint.core.ReconnectionPolicy
+import com.amazon.connect.touchpoint.core.SecureStore
 import com.amazon.connect.touchpoint.core.TouchpointException
 import com.amazon.connect.touchpoint.livesync.internal.ContextPoster
 import com.amazon.connect.touchpoint.livesync.internal.HttpRequestSpec
@@ -132,9 +133,13 @@ internal class FakePoster(
 
     @Volatile var failure: Exception? = null
 
+    /** Answers for the reconnect-ticket endpoint, queued; once empty, [status] and [body] answer it too. */
+    val ticketAnswers: MutableList<Pair<Int, String?>> = Collections.synchronizedList(mutableListOf())
+
     override suspend fun post(request: HttpRequestSpec): Pair<Int, String?> {
         requests += request
         failure?.let { throw it }
+        if (request.url.endsWith("/reconnect-ticket")) synchronized(ticketAnswers) { if (ticketAnswers.isNotEmpty()) return ticketAnswers.removeAt(0) }
         return status to body
     }
 }
@@ -163,8 +168,9 @@ internal fun makeTestClient(
     idleReconnect: Duration? = null,
     staleContact: Duration? = null,
     idleSleeper: LiveSyncSleeper = GateSleeper(),
+    sessionKeyStore: SecureStore? = null,
 ): LiveSyncClient =
-    LiveSyncClient(configuration, credentials, consent, reconnection, autoConnect = false, Dispatchers.Unconfined, poster, transports, sleeper, idleReconnect, staleContact, idleSleeper)
+    LiveSyncClient(configuration, credentials, consent, reconnection, autoConnect = false, Dispatchers.Unconfined, poster, transports, sleeper, idleReconnect, staleContact, idleSleeper, sessionKeyStore)
 
 /** A sleeper that waits until a test releases it: the guards' timers, fired on demand. */
 internal class GateSleeper : LiveSyncSleeper {

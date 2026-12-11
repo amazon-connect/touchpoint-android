@@ -145,14 +145,14 @@ class LiveSyncCredentialTest {
         }
 
     @Test
-    fun `C4 - a 401 or 403 on the context POST invalidates the credentials and reconnects`() =
+    fun `C4 - a 401 on the context POST invalidates the credentials and reconnects`() =
         runBlocking {
             val credentials = FakeCredentialSource()
             val transports = FakeTransportFactory()
-            val client = makeTestClient(credentials = credentials, transports = transports, poster = FakePoster(403, """{"message":"Forbidden"}"""))
+            val client = makeTestClient(credentials = credentials, transports = transports, poster = FakePoster(401, """{"message":"Unauthorized"}"""))
             client.sendContext(scopes = listOf("booking"))
             client.connect()
-            assertNotNull(transports.waitFor(1)).opened() // replays the context → 403
+            assertNotNull(transports.waitFor(1)).opened() // replays the context → 401
             assertTrue(eventually { credentials.invalidations == 1 })
             assertNotNull(transports.waitFor(2), "no reconnect after the auth failure")
             client.close()

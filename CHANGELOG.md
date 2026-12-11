@@ -16,6 +16,11 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
 - `startChat { … }` and `startVoice { … }` take a function that returns the credentials: web's
   `details` and `voiceDetails` given as a function, without implementing `TouchpointBackend`. It is
   called once per start, and its result is taken as the value form's is.
+- Live Sync session keys: `LiveSyncClient` declares `protocol=2` on every connect, keeps the session
+  key the service sends for the conversation, sends it as `nlx-session-key` on each context post, and
+  reconnects with a single-use ticket from `.../reconnect-ticket`. Pass `sessionKeyStore =
+  AndroidStores.secureStore(context)` to keep the key across a relaunch; without it the key is held
+  in memory only. `teardown()` deletes it.
 
 ### Changed
 
@@ -30,6 +35,8 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
   its start failed, or its first connect did — and "Connection lost" only for one that had.
 - `end()` while a start's credentials resolve ends it: the session is `Ended`, the contact those
   credentials name is never connected, and the start throws `InvalidConfiguration`.
+- Live Sync: a 403 refreshes the API key at most once per request (context post, reconnect ticket,
+  socket handshake) and retries once; a second 403 is reported without another refresh.
 
 ## [0.1.1] - 2026-11-11
 

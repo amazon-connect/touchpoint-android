@@ -189,6 +189,14 @@ through `TouchpointSession.onIncomingMessages`, and whether to notify is yours.
   To keep it closed until consent, create the client with `autoConnect = false` and call `connect()`
   after the grant. Revoking consent closes the socket and clears what was advertised; granting again
   doesn't reopen it, so call `connect()` after a re-grant.
+- **The session key.** Every connect declares `protocol=2`. The service may then send a session key
+  for the conversation on the socket; the SDK consumes it (it never reaches your handlers), keeps it
+  in memory and, when you pass `sessionKeyStore` (`AndroidStores.secureStore(context)`: Keystore-
+  backed, device-only, outside backups), on disk, and sends it as `nlx-session-key` on each context
+  post. Before every reconnect it fetches a single-use, 30-second ticket from `.../reconnect-ticket`
+  and connects with `ticket=`; a refused ticket drops the key. The key and ticket are never logged,
+  and the key never goes in a URL. `teardown()` (the contact ended) deletes it. A 403 refreshes the
+  API key once and retries once; a second 403 is reported as it is, with no further refresh.
 
 ## Screen sharing
 

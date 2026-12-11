@@ -39,20 +39,26 @@ public data class LiveSyncConfiguration(
     /** Host of the context API — the socket host without the `ws.` prefix. */
     public val apiHost: String get() = "nlu.acxd.connect$stageSuffix.$region.amazonaws.com"
 
-    internal fun socketUrl(credentials: LiveSyncCredentials): String {
+    /** [ticket] is a single-use reconnect ticket; `protocol=2` declares the session-key protocol on every connect. */
+    internal fun socketUrl(credentials: LiveSyncCredentials, ticket: String? = null): String {
         val query =
-            listOf(
+            listOfNotNull(
                 "deploymentKey" to credentials.deploymentKey,
                 "channelKey" to channelKey,
                 "apiKey" to credentials.apiKey,
                 "conversationId" to conversationId,
                 "type" to "voice-plus",
+                "protocol" to "2",
+                ticket?.let { "ticket" to it },
             ).joinToString("&") { (k, v) -> "$k=${encode(v)}" }
         return "wss://$socketHost/?$query"
     }
 
     internal fun contextUrl(credentials: LiveSyncCredentials): String =
         "https://$apiHost/nlu/c/${encode(credentials.deploymentKey)}/${encode(channelKey)}/context"
+
+    internal fun reconnectTicketUrl(credentials: LiveSyncCredentials): String =
+        "https://$apiHost/nlu/c/${encode(credentials.deploymentKey)}/${encode(channelKey)}/reconnect-ticket"
 
     internal fun validate(credentials: LiveSyncCredentials) {
         val required = listOf("region" to region, "deploymentKey" to credentials.deploymentKey, "apiKey" to credentials.apiKey, "conversationId" to conversationId)
