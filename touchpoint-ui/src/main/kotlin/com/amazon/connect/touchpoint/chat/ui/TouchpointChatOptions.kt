@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.Dp
  * Touchpoint web's customization options (`TouchpointConfiguration`), in Android's terms, with the
  * Touchpoint design guide's defaults (web's, where the guide does not differ): a host that sets the
  * same options gets the same chat. Colours, the font and the two radii
- * are the theme's ([TouchpointTheme]); the words, string resources (any `touchpoint_*` a host
- * redefines wins, Android's form of web's `copy`).
+ * are the theme's ([TouchpointTheme]); the words are [copy], [copyOverrides] and [languageCode]
+ * (web's `copy` and `languageCode`), then the SDK's string resources.
  *
  * Not here, the host owning the container: web's `windowSize`, `containerStyle`, `zIndex*`,
  * `launchIcon`.
@@ -64,8 +64,14 @@ import androidx.compose.ui.unit.Dp
  * @param headerNotice A line under the header, centred over a hairline, for words the customer
  *   should see before anything else ("This chat is recorded."). `null` draws none. It is
  *   a host's opt-in; web has no such slot.
- * @param copy The host's words for some of the SDK's (web's `copy`, ported here: the end
- *   confirmation only). A `null` part keeps the SDK's string resource.
+ * @param copy The host's words for the SDK's (web's `copy`, with web's names): each part left `null`
+ *   keeps the SDK's words, in [languageCode]'s language. See [TouchpointChatCopy].
+ * @param copyOverrides Any other SDK string, by its resource name without `R.string.` (as
+ *   `"touchpoint_call_ended"`): the SDK's words that web's `copy` has no name for. [copy] wins where
+ *   both set one string.
+ * @param languageCode The language of the SDK's own words, as a BCP-47 code (web's `languageCode`):
+ *   `"fr-CA"`, `"ja"`, `"zh-Hant-HK"`. `null` follows the device. A language the SDK has no words for
+ *   falls back to English, as web's.
  * @param attachmentsEnabled Attach in the composer while an agent is answering (web's
  *   `attachmentsEnabled`, from 1.0.6: off unless the host turns it on).
  * @param icons Replacements for built-in icons (web's `icons`), keyed by web's names. Each is tinted
@@ -99,6 +105,8 @@ public class TouchpointChatOptions(
     public val attachmentsEnabled: Boolean = false,
     public val headerNotice: String? = null,
     public val copy: TouchpointChatCopy = TouchpointChatCopy(),
+    public val copyOverrides: Map<String, String> = emptyMap(),
+    public val languageCode: String? = null,
 ) {
     /** Whether [element] shows: not in [hiddenElements] (nor, for the welcome logo, [welcomeScreenLogo] `false`). */
     public fun shows(element: TouchpointHiddenElement): Boolean =
@@ -111,7 +119,7 @@ public class TouchpointChatOptions(
                 assistantIcon, avatarShape, brandIcon, welcomeScreen, welcomeScreenLogo, backgroundDepthLayer,
                 userMessageTimestamp, agentMessageTimestamp, headerStyle, hiddenElements, addedElements, icons, headerTitle,
                 assistantMessageBubble, agentParticipantInfo, showParticipantNames, attachmentsEnabled,
-                headerNotice, copy,
+                headerNotice, copy, copyOverrides, languageCode,
             )
 
     override fun equals(other: Any?): Boolean = other is TouchpointChatOptions && other.tokens == tokens
@@ -176,34 +184,6 @@ public enum class TouchpointAddedElement {
      * closes the chat at once. Where Collapse drops a sheet to mini, Close closes it outright.
      */
     HEADER_CLOSE,
-}
-
-/**
- * The host's words for some of the SDK's: web's `copy` (a `Partial<Copy>`), ported for the end
- * confirmation only. The host owns the translation of what it sets.
- */
-@Immutable
-public class TouchpointChatCopy(
-    public val endConversationConfirm: EndConversationConfirm = EndConversationConfirm(),
-) {
-    /** Web's `copy.endConversationConfirm`: each `null` keeps the SDK's own words. */
-    @Immutable
-    public class EndConversationConfirm(
-        public val title: String? = null,
-        public val body: String? = null,
-        public val confirm: String? = null,
-        public val cancel: String? = null,
-    ) {
-        private val tokens: List<String?> get() = listOf(title, body, confirm, cancel)
-
-        override fun equals(other: Any?): Boolean = other is EndConversationConfirm && other.tokens == tokens
-
-        override fun hashCode(): Int = tokens.hashCode()
-    }
-
-    override fun equals(other: Any?): Boolean = other is TouchpointChatCopy && other.endConversationConfirm == endConversationConfirm
-
-    override fun hashCode(): Int = endConversationConfirm.hashCode()
 }
 
 /**

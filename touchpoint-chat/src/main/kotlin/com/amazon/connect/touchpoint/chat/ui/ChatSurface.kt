@@ -124,7 +124,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -305,21 +304,21 @@ private fun Surface(
     // What the surface itself has to say — a refused send, a status change, the error — spoken
     // through the one live region, after the model's own announcements.
     val spoken = remember { mutableStateListOf<String>() }
-    val sendFailed = stringResource(R.string.touchpoint_composer_send_failed)
-    val errorText = stringResource(problemText(state.connectFailed))
-    val endedText = stringResource(R.string.touchpoint_notice_ended)
-    val shareTitle = stringResource(R.string.touchpoint_transcript_share_title)
-    val connectingText = stringResource(R.string.touchpoint_status_connecting)
-    val thinkingText = stringResource(R.string.touchpoint_status_thinking)
-    val typingText = stringResource(R.string.touchpoint_status_typing)
+    val sendFailed = touchpointString(R.string.touchpoint_composer_send_failed)
+    val errorText = touchpointString(problemText(state.connectFailed))
+    val endedText = touchpointString(R.string.touchpoint_notice_ended)
+    val shareTitle = touchpointString(R.string.touchpoint_transcript_share_title)
+    val connectingText = touchpointString(R.string.touchpoint_status_connecting)
+    val thinkingText = touchpointString(R.string.touchpoint_status_thinking)
+    val typingText = touchpointString(R.string.touchpoint_status_typing)
     val statusText = state.statusLine?.takeIf { it != StatusLine.ENDED }?.let { statusString(it) }
-    val restartFailed = stringResource(R.string.touchpoint_restart_failed)
-    val choiceFailed = stringResource(R.string.touchpoint_choice_failed)
+    val restartFailed = touchpointString(R.string.touchpoint_restart_failed)
+    val choiceFailed = touchpointString(R.string.touchpoint_choice_failed)
     // The message whose choice has just been tapped: its choices are gone from then on.
     var answeredFor by remember { mutableStateOf<UUID?>(null) }
-    val endFailed = stringResource(R.string.touchpoint_end_failed)
-    val joinedText = stringResource(R.string.touchpoint_notice_agent_joined)
-    val leftText = stringResource(R.string.touchpoint_notice_agent_left)
+    val endFailed = touchpointString(R.string.touchpoint_end_failed)
+    val joinedText = touchpointString(R.string.touchpoint_notice_agent_joined)
+    val leftText = touchpointString(R.string.touchpoint_notice_agent_left)
     // Whether this conversation's transcript has been opened at its newest message: once, not every
     // time the transcript comes back from the settings.
     val openedAtEnd = remember { mutableStateOf(false) }
@@ -415,9 +414,9 @@ private fun Surface(
     // Web's attachment: one file at a time, uploaded as soon as it is picked; gone from the composer
     // once it is sent, and kept there with its error when it is not, until the customer removes it.
     var file by remember { mutableStateOf<PendingFile?>(null) }
-    val tooBig = stringResource(R.string.touchpoint_attach_too_big)
-    val uploadFailed = stringResource(R.string.touchpoint_attach_failed)
-    val unreadable = stringResource(R.string.touchpoint_attach_unreadable)
+    val tooBig = touchpointString(R.string.touchpoint_attach_too_big)
+    val uploadFailed = touchpointString(R.string.touchpoint_attach_failed)
+    val unreadable = touchpointString(R.string.touchpoint_attach_unreadable)
     fun failed(name: String?, message: String) {
         file = PendingFile(name, message)
         spoken += message // web's role="alert"
@@ -457,7 +456,7 @@ private fun Surface(
     val composer: @Composable () -> Unit = {
         Composer(
             draft, ::typed, enabled = state.canSend && !state.composerLocked, onSubmit = ::submit,
-            lockedHint = if (state.composerLocked) stringResource(R.string.touchpoint_authentication_locked_hint) else null,
+            lockedHint = if (state.composerLocked) touchpointString(R.string.touchpoint_authentication_locked_hint) else null,
             attach = if (canAttach) ::attach else null,
             attachEnabled = state.canSend && file == null,
             file = file,
@@ -494,8 +493,8 @@ private fun Surface(
 
     // Copy, a mobile need: native text is not selectable as a web page's is. Android 13 and later say
     // so themselves; on 12 the surface does.
-    val copiedText = stringResource(R.string.touchpoint_copied)
-    val clipboardLabel = stringResource(R.string.touchpoint_transcript_label)
+    val copiedText = touchpointString(R.string.touchpoint_copied)
+    val clipboardLabel = touchpointString(R.string.touchpoint_transcript_label)
     fun copy(text: String) {
         context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText(clipboardLabel, text))
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) spoken += copiedText
@@ -638,7 +637,7 @@ private fun Surface(
                                 Column(held.fillMaxWidth().padding(metrics.inset), verticalArrangement = Arrangement.spacedBy(metrics.smallGap)) {
                                     if (state.ended) {
                                         // Web replaces the composer with a way to begin again.
-                                        if (actions.restart != null) RowButton(stringResource(R.string.touchpoint_action_start_new), TouchpointIcons.Restart, ::restart, main = true)
+                                        if (actions.restart != null) RowButton(touchpointString(R.string.touchpoint_action_start_new), TouchpointIcons.Restart, ::restart, main = true)
                                     } else {
                                         composer()
                                     }
@@ -732,11 +731,11 @@ private fun Welcome(
                 verticalArrangement = Arrangement.spacedBy(metrics.welcomeGap),
             ) {
                 val cache = LocalMarkdownCache.current
-                val openLabel = stringResource(R.string.touchpoint_action_open_link)
+                val openLabel = touchpointString(R.string.touchpoint_action_open_link)
                 for (m in messages) {
                     if (m.body.isBlank()) continue
                     val blocks = cache.blocks(m.body)
-                    val label = stringResource(R.string.touchpoint_transcript_bubble_label, spokenSender(m, names), Markdown.plainText(blocks))
+                    val label = touchpointString(R.string.touchpoint_transcript_bubble_label, spokenSender(m, names), Markdown.plainText(blocks))
                     val actions = remember(blocks, onLink, openLabel) { linkActions(Markdown.links(blocks), { w -> openLabel.format(w) }, onLink) }
                     // One node per message for TalkBack, as in the transcript: its words, and its links as actions.
                     MarkdownContent(
@@ -804,7 +803,7 @@ private fun Transcript(
     // Web's message times: which rows show one, each judged against the next drawn message.
     val times = rememberMessageTimes()
     val stamped = remember(rows, options, times) { times.shown(rows.map { it.message }, options) }
-    val label = stringResource(R.string.touchpoint_transcript_label)
+    val label = touchpointString(R.string.touchpoint_transcript_label)
     val reduceMotion = reduceMotion()
     val noticesAfter = state.notices.groupBy { it.afterMessageId }
     val ids = rows.mapTo(HashSet()) { it.id }
@@ -884,14 +883,14 @@ private fun Transcript(
                     val top = gap()
                     item(key = "paging-failed") {
                         Column(Modifier.fillMaxWidth().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
-                            BasicText(stringResource(R.string.touchpoint_transcript_load_failed), style = theme.text(theme.errorPrimary, metrics.captionText, metrics.captionLineHeight))
-                            TextControl(stringResource(R.string.touchpoint_action_retry)) { scope.launch { actions.loadEarlier() } }
+                            BasicText(touchpointString(R.string.touchpoint_transcript_load_failed), style = theme.text(theme.errorPrimary, metrics.captionText, metrics.captionLineHeight))
+                            TextControl(touchpointString(R.string.touchpoint_action_retry)) { scope.launch { actions.loadEarlier() } }
                         }
                     }
                 } else if (state.canLoadEarlier) {
                     val top = gap()
                     item(key = "load-earlier") {
-                        TextControl(stringResource(R.string.touchpoint_transcript_load_earlier), Modifier.fillMaxWidth().padding(top = top)) { scope.launch { actions.loadEarlier() } }
+                        TextControl(touchpointString(R.string.touchpoint_transcript_load_earlier), Modifier.fillMaxWidth().padding(top = top)) { scope.launch { actions.loadEarlier() } }
                     }
                 }
                 noticesAfter[null]?.forEachIndexed { i, n ->
@@ -953,7 +952,7 @@ private fun Transcript(
                 }
                 if (state.ended) {
                     val top = gap()
-                    item(key = "ended") { Box(Modifier.padding(top = top)) { Notice(stringResource(R.string.touchpoint_notice_ended)) } }
+                    item(key = "ended") { Box(Modifier.padding(top = top)) { Notice(touchpointString(R.string.touchpoint_notice_ended)) } }
                 }
             }
         }
@@ -978,8 +977,8 @@ private fun Transcript(
 @Composable
 private fun NoticeRow(notice: TranscriptNotice) {
     when (notice.kind) {
-        TranscriptNotice.Kind.AGENT_JOINED -> Notice(stringResource(R.string.touchpoint_notice_agent_joined))
-        TranscriptNotice.Kind.AGENT_LEFT -> Notice(stringResource(R.string.touchpoint_notice_agent_left))
+        TranscriptNotice.Kind.AGENT_JOINED -> Notice(touchpointString(R.string.touchpoint_notice_agent_joined))
+        TranscriptNotice.Kind.AGENT_LEFT -> Notice(touchpointString(R.string.touchpoint_notice_agent_left))
         // Web's Failure response: its error message, left in the transcript where the drop happened.
         TranscriptNotice.Kind.CONNECTION_LOST -> ErrorRow(connectFailed = false, onDismiss = null)
     }
@@ -1015,9 +1014,9 @@ private fun MessageRow(
     val cache = LocalMarkdownCache.current
     val file = m.attachment
     val blocks = if (m.direction == Direction.INBOUND && file == null) cache.blocks(m.body) else null
-    val label = stringResource(R.string.touchpoint_transcript_bubble_label, sender, blocks?.let { Markdown.plainText(it) } ?: m.body)
-    val openLabel = stringResource(R.string.touchpoint_action_open_link)
-    val copyLabel = stringResource(R.string.touchpoint_action_copy)
+    val label = touchpointString(R.string.touchpoint_transcript_bubble_label, sender, blocks?.let { Markdown.plainText(it) } ?: m.body)
+    val openLabel = touchpointString(R.string.touchpoint_action_open_link)
+    val copyLabel = touchpointString(R.string.touchpoint_action_copy)
     // What a copy takes: the words as read, not their markup. A file is not text to copy.
     val words = if (file == null) blocks?.let { Markdown.plainText(it) } ?: m.body else null
     val currentCopy by rememberUpdatedState(onCopy)
@@ -1133,9 +1132,9 @@ private fun participantName(
     agentName: String?,
 ): String =
     when (role) {
-        AvatarRole.YOU -> stringResource(R.string.touchpoint_transcript_name_you)
-        AvatarRole.AGENT -> agentName ?: stringResource(R.string.touchpoint_transcript_name_agent)
-        AvatarRole.BOT -> LocalChatOptions.current.assistantName ?: stringResource(R.string.touchpoint_transcript_name_ai)
+        AvatarRole.YOU -> touchpointString(R.string.touchpoint_transcript_name_you)
+        AvatarRole.AGENT -> agentName ?: touchpointString(R.string.touchpoint_transcript_name_agent)
+        AvatarRole.BOT -> LocalChatOptions.current.assistantName ?: touchpointString(R.string.touchpoint_transcript_name_ai)
     }
 
 /**
@@ -1305,7 +1304,7 @@ private fun AttachmentPill(
     val metrics = TouchpointMetrics.current()
     val shape = RoundedCornerShape(theme.innerRadius)
     val download = if (outbound) null else onDownload
-    val downloadLabel = stringResource(R.string.touchpoint_attach_download)
+    val downloadLabel = touchpointString(R.string.touchpoint_attach_download)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
@@ -1456,7 +1455,7 @@ private fun DeliveryRow(
             Glyph(icon, tint, metrics.receiptIconSize)
             BasicText(label, Modifier.padding(start = metrics.tinyGap).clearAndSetSemantics {}, style = caption)
             // Kept on a phone (2026-10-14), where connections drop far more often; web offers none.
-            if (onRetry != null) TextControl(stringResource(R.string.touchpoint_action_retry), onClick = onRetry)
+            if (onRetry != null) TextControl(touchpointString(R.string.touchpoint_action_retry), onClick = onRetry)
         }
     }
 }
@@ -1502,9 +1501,9 @@ private fun ErrorRow(
     connectFailed: Boolean,
     onDismiss: (() -> Unit)?,
 ) {
-    val dismiss = stringResource(R.string.touchpoint_problem_dismiss)
+    val dismiss = touchpointString(R.string.touchpoint_problem_dismiss)
     val tap = if (onDismiss != null) Modifier.clickable(onClickLabel = dismiss, role = Role.Button, onClick = onDismiss) else Modifier
-    TouchpointBanner(TouchpointBannerType.ERROR, stringResource(problemText(connectFailed)), Modifier.clip(RoundedCornerShape(LocalTouchpointTheme.current.outerRadius)).then(tap))
+    TouchpointBanner(TouchpointBannerType.ERROR, touchpointString(problemText(connectFailed)), Modifier.clip(RoundedCornerShape(LocalTouchpointTheme.current.outerRadius)).then(tap))
 }
 
 /** Web's two failures: a contact never made ("Failed to connect"), and one whose connection dropped. */
@@ -1514,7 +1513,7 @@ private fun problemText(connectFailed: Boolean): Int = if (connectFailed) R.stri
 
 @Composable
 private fun statusString(status: StatusLine): String =
-    stringResource(
+    touchpointString(
         when (status) {
             StatusLine.CONNECTING -> R.string.touchpoint_status_connecting
             StatusLine.ENDED -> R.string.touchpoint_status_ended
@@ -1537,7 +1536,7 @@ private fun Choices(
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
     val shape = RoundedCornerShape(theme.outerRadius)
-    val groupLabel = stringResource(R.string.touchpoint_choices_label)
+    val groupLabel = touchpointString(R.string.touchpoint_choices_label)
     // A share of the panel, not of the window: on a half sheet the window's would leave the transcript a strip.
     val panel = LocalPanelHeight.current ?: with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Column(
@@ -1556,7 +1555,7 @@ private fun Choices(
             },
     ) {
         choices.forEachIndexed { i, choice ->
-            val label = choice.text ?: stringResource(R.string.touchpoint_choice_untitled, i + 1)
+            val label = choice.text ?: touchpointString(R.string.touchpoint_choice_untitled, i + 1)
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val focused by interaction.collectIsFocusedAsState()
@@ -1614,7 +1613,7 @@ private fun Composer(
 ) {
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
-    val placeholder = lockedHint ?: stringResource(R.string.touchpoint_composer_placeholder)
+    val placeholder = lockedHint ?: touchpointString(R.string.touchpoint_composer_placeholder)
     val shape = RoundedCornerShape(theme.outerRadius)
     // As web: Send waits while a file uploads.
     val canSubmit = enabled && draft.isNotBlank() && !uploading
@@ -1669,7 +1668,7 @@ private fun Composer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                IconButton(TouchpointIcons.Delete, stringResource(R.string.touchpoint_attach_delete), if (enabled) onRemove else null)
+                IconButton(TouchpointIcons.Delete, touchpointString(R.string.touchpoint_attach_delete), if (enabled) onRemove else null)
             }
             // Web's rule under it: a hairline in the background colour, edge to edge.
             Spacer(Modifier.height(metrics.tinyGap))
@@ -1678,7 +1677,7 @@ private fun Composer(
         Row(Modifier.fillMaxWidth().padding(metrics.aroundTarget), verticalAlignment = Alignment.Bottom) {
             if (attach != null) {
                 // The guide's ghost button, disabled while a file is pending.
-                IconButton(TouchpointIcons.Attach, stringResource(R.string.touchpoint_attach_upload), if (attachEnabled) attach else null)
+                IconButton(TouchpointIcons.Attach, touchpointString(R.string.touchpoint_attach_upload), if (attachEnabled) attach else null)
             }
             CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(handleColor = theme.accentEffect, backgroundColor = theme.accentEffect.copy(alpha = SELECTION_ALPHA))) {
             BasicTextField(
@@ -1715,7 +1714,7 @@ private fun Composer(
                 },
             )
             }
-            IconButton(TouchpointIcons.Send, stringResource(R.string.touchpoint_composer_send), if (canSubmit) ({ onSubmit(draft) }) else null, kind = IconKind.MAIN)
+            IconButton(TouchpointIcons.Send, touchpointString(R.string.touchpoint_composer_send), if (canSubmit) ({ onSubmit(draft) }) else null, kind = IconKind.MAIN)
         }
     }
 }
@@ -1789,8 +1788,8 @@ private fun Announcer(
 ) {
     val metrics = TouchpointMetrics.current()
     var announced by remember { mutableStateOf("") }
-    val received = stringResource(R.string.touchpoint_announcement_received)
-    val resources = LocalContext.current.resources
+    val received = touchpointString(R.string.touchpoint_announcement_received)
+    val copyWords = rememberTouchpointWords()
     // The latest of both: a host can hand the view another session, and with it another model to drain.
     val current by rememberUpdatedState(state)
     val currentActions by rememberUpdatedState(actions)
@@ -1806,7 +1805,7 @@ private fun Announcer(
                 arrival?.let {
                     val words = markdown.plainText(it.body).ifBlank { received }
                     val count = TranscriptLayout.choices(it).size
-                    if (count > 0) words + " " + resources.getQuantityString(R.plurals.touchpoint_announcement_choices, count, count) else words
+                    if (count > 0) words + " " + copyWords.plural(R.plurals.touchpoint_announcement_choices, count) else words
                 } ?: spoken.firstOrNull() ?: continue
             announced = text
             delay(ANNOUNCEMENT_PACING)
@@ -1829,7 +1828,7 @@ private fun Announcer(
 
 @Composable
 private fun senderName(sender: Sender): String =
-    stringResource(
+    touchpointString(
         when (sender) {
             Sender.YOU -> R.string.touchpoint_sender_you
             Sender.SUPPORT -> R.string.touchpoint_sender_support
@@ -1839,7 +1838,7 @@ private fun senderName(sender: Sender): String =
 
 @Composable
 private fun deliveryText(state: DeliveryState): String =
-    stringResource(
+    touchpointString(
         when (state) {
             DeliveryState.SENDING -> R.string.touchpoint_delivery_sending
             DeliveryState.SENT -> R.string.touchpoint_delivery_sent

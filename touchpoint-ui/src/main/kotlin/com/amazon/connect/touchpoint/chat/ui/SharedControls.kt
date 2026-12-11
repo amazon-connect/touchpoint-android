@@ -114,7 +114,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -302,7 +301,7 @@ private fun HeaderRow(
         val theme = LocalTouchpointTheme.current
         val restart: @Composable () -> Unit = {
             if (options.shows(TouchpointHiddenElement.HEADER_RESTART) && !menuOpen) {
-                IconButton(TouchpointIcons.Restart, stringResource(R.string.touchpoint_header_restart), onRestart, kind = if (restartMain && onRestart != null) IconKind.MAIN else IconKind.GHOST)
+                IconButton(TouchpointIcons.Restart, touchpointString(R.string.touchpoint_header_restart), onRestart, kind = if (restartMain && onRestart != null) IconKind.MAIN else IconKind.GHOST)
             }
         }
         val branded = options.shows(TouchpointHiddenElement.HEADER_BRAND)
@@ -318,7 +317,7 @@ private fun HeaderRow(
         // The guide's title after the brand, "AI Assistant" unless the host names it; an empty one
         // leaves it out. Web's body size; it takes all the room the controls leave and wraps only
         // when that is not enough (a spacer weighted beside it would halve that room).
-        val title = options.headerTitle ?: stringResource(R.string.touchpoint_header_title)
+        val title = options.headerTitle ?: touchpointString(R.string.touchpoint_header_title)
         if (title.isNotEmpty()) {
             BasicText(
                 title,
@@ -333,7 +332,7 @@ private fun HeaderRow(
         if (options.shows(TouchpointHiddenElement.HEADER_SETTINGS)) {
             IconButton(
                 if (menuOpen) TouchpointIcons.Undo else TouchpointIcons.Settings,
-                stringResource(if (menuOpen) R.string.touchpoint_header_settings_close else R.string.touchpoint_header_settings),
+                touchpointString(if (menuOpen) R.string.touchpoint_header_settings_close else R.string.touchpoint_header_settings),
                 onToggleMenu,
             )
         }
@@ -341,23 +340,23 @@ private fun HeaderRow(
         if (speakersOn != null) {
             IconButton(
                 if (speakersOn) TouchpointIcons.Volume else TouchpointIcons.VolumeOff,
-                stringResource(R.string.touchpoint_voice_speakers),
+                touchpointString(R.string.touchpoint_voice_speakers),
                 onSpeakers,
-                state = stringResource(if (speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
+                state = touchpointString(if (speakersOn) R.string.touchpoint_voice_on else R.string.touchpoint_voice_off),
             )
         }
         // The floating card's way back to the sheet: a phone has no room to leave a card as the only size.
-        if (onExpand != null) IconButton(TouchpointIcons.ArrowUp, stringResource(R.string.touchpoint_mini_expand), onExpand)
+        if (onExpand != null) IconButton(TouchpointIcons.ArrowUp, touchpointString(R.string.touchpoint_mini_expand), onExpand)
         // Minimise, beside a call's red close: back to the host's rail, the call going on.
         if (onMinimise != null) {
-            IconButton(TouchpointIcons.Minimize, stringResource(R.string.touchpoint_voice_minimise), onMinimise, clickLabel = stringResource(R.string.touchpoint_voice_minimise_action))
+            IconButton(TouchpointIcons.Minimize, touchpointString(R.string.touchpoint_voice_minimise), onMinimise, clickLabel = touchpointString(R.string.touchpoint_voice_minimise_action))
         }
         // Web's Collapse, Minimize's glyph; in a call, its red Close, which hangs up — TalkBack is told so.
-        val endsCall = stringResource(R.string.touchpoint_call_end_action)
+        val endsCall = touchpointString(R.string.touchpoint_call_end_action)
         if (onClose != null) {
             IconButton(
                 if (closeIsError) TouchpointIcons.Close else TouchpointIcons.Minimize,
-                stringResource(if (closeIsError) R.string.touchpoint_header_close else R.string.touchpoint_header_collapse),
+                touchpointString(if (closeIsError) R.string.touchpoint_header_close else R.string.touchpoint_header_collapse),
                 onClose,
                 kind = if (closeIsError) IconKind.ERROR else IconKind.GHOST,
                 clickLabel = endsCall.takeIf { closeIsError },
@@ -366,7 +365,7 @@ private fun HeaderRow(
         // Web's added `header.close`, after Collapse: while the conversation is live, the surface's
         // [onDismiss] asks to end it first (web 1.0.6); otherwise it closes the chat.
         if (onClose != null && !closeIsError && TouchpointAddedElement.HEADER_CLOSE in options.addedElements) {
-            IconButton(TouchpointIcons.Close, stringResource(R.string.touchpoint_header_close), onDismiss ?: onClose)
+            IconButton(TouchpointIcons.Close, touchpointString(R.string.touchpoint_header_close), onDismiss ?: onClose)
         }
     }
 }
@@ -385,15 +384,15 @@ public fun SettingsMenu(
     rows: List<TouchpointSettingsRow> = emptyList(),
 ) {
     val metrics = TouchpointMetrics.current()
-    val title = stringResource(R.string.touchpoint_header_settings)
+    val title = touchpointString(R.string.touchpoint_header_settings)
     val held = if (metrics.wide) Modifier.widthIn(max = TouchpointMetrics.contentMaxWidth) else Modifier
     Column(
         Modifier.fillMaxSize().padding(metrics.inset).semantics { paneTitle = title },
         verticalArrangement = Arrangement.spacedBy(metrics.smallGap, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        RowButton(stringResource(R.string.touchpoint_menu_restart), TouchpointIcons.Restart, onRestart, held)
-        if (onDownload != null) RowButton(stringResource(R.string.touchpoint_menu_download), TouchpointIcons.Download, onDownload, held)
+        RowButton(touchpointString(R.string.touchpoint_menu_restart), TouchpointIcons.Restart, onRestart, held)
+        if (onDownload != null) RowButton(touchpointString(R.string.touchpoint_menu_download), TouchpointIcons.Download, onDownload, held)
         for (row in rows) RowButton(row.label, null, row.action, held, main = row.prominent)
     }
 }
@@ -415,8 +414,8 @@ public fun EndConfirmation(
 ) {
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
-    val title = copy.title ?: stringResource(R.string.touchpoint_confirm_end_title)
-    val cancel = copy.cancel ?: stringResource(R.string.touchpoint_confirm_cancel)
+    val title = copy.title ?: touchpointString(R.string.touchpoint_confirm_end_title)
+    val cancel = copy.cancel ?: touchpointString(R.string.touchpoint_confirm_cancel)
     val shape = RoundedCornerShape(theme.outerRadius)
     // The keyboard goes: it would otherwise stay up under the card.
     val focus = LocalFocusManager.current
@@ -458,12 +457,12 @@ public fun EndConfirmation(
                 Spacer(Modifier.size(metrics.smallGap))
                 BasicText(title, Modifier.weight(1f).semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
                 // "Close", not a second "Cancel": TalkBack heard two identical controls side by side.
-                IconButton(TouchpointIcons.Close, stringResource(R.string.touchpoint_guide_close), onCancel)
+                IconButton(TouchpointIcons.Close, touchpointString(R.string.touchpoint_guide_close), onCancel)
             }
-            BasicText(copy.body ?: stringResource(R.string.touchpoint_confirm_end_body), style = theme.text(theme.primary, metrics.smallText, metrics.smallLineHeight))
+            BasicText(copy.body ?: touchpointString(R.string.touchpoint_confirm_end_body), style = theme.text(theme.primary, metrics.smallText, metrics.smallLineHeight))
             Column(verticalArrangement = Arrangement.spacedBy(metrics.smallGap)) {
                 RowButton(cancel, TouchpointIcons.Close, onCancel)
-                RowButton(copy.confirm ?: stringResource(R.string.touchpoint_confirm_end), TouchpointIcons.LogOut, onEnd, error = true)
+                RowButton(copy.confirm ?: touchpointString(R.string.touchpoint_confirm_end), TouchpointIcons.LogOut, onEnd, error = true)
             }
         }
     }

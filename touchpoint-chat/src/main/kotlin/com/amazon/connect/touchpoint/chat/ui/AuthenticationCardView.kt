@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -145,7 +144,7 @@ internal fun AuthenticationCardView(
     val shape = RoundedCornerShape(theme.outerRadius)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.smallGap)) {
         BasicText(
-            stringResource(R.string.touchpoint_authentication_heading),
+            touchpointString(R.string.touchpoint_authentication_heading),
             Modifier.semantics { heading() },
             style = theme.text(theme.primary, metrics.bodyText, metrics.bodyLineHeight),
         )
@@ -155,7 +154,7 @@ internal fun AuthenticationCardView(
         ) {
             if (card.status == AuthenticationStatus.PROMPT) {
                 RowButton(
-                    stringResource(R.string.touchpoint_authentication_authenticate),
+                    touchpointString(R.string.touchpoint_authentication_authenticate),
                     TouchpointIcons.ArrowForward,
                     onClick = if (actions != null && !working) ::authenticate else null,
                     main = true,
@@ -168,7 +167,7 @@ internal fun AuthenticationCardView(
                         contentAlignment = Alignment.Center,
                     ) {
                         BasicText(
-                            stringResource(R.string.touchpoint_authentication_skip),
+                            touchpointString(R.string.touchpoint_authentication_skip),
                             // `primary60`, web's hover colour, not its resting `primary40`: a link meets AA.
                             style = theme.text(theme.primary60, metrics.smallText, metrics.smallLineHeight).copy(textAlign = TextAlign.Center),
                         )
@@ -209,7 +208,7 @@ private fun PulseDot(color: androidx.compose.ui.graphics.Color) {
 
 @Composable
 internal fun statusText(status: AuthenticationStatus): String =
-    stringResource(
+    touchpointString(
         when (status) {
             AuthenticationStatus.PROMPT -> R.string.touchpoint_authentication_heading
             AuthenticationStatus.IN_PROGRESS -> R.string.touchpoint_authentication_in_progress

@@ -10,7 +10,6 @@ import com.amazon.connect.touchpoint.core.DeliveryState
 import com.amazon.connect.touchpoint.core.Direction
 import com.amazon.connect.touchpoint.ui.R
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.border
@@ -140,7 +139,10 @@ public fun TouchpointChatView(
 ) {
     val watch = remember(session) { EndWatch() }
     WatchEnds(session, watch, onContactEnded)
-    ChatView(session, watch, modifier, theme, onClose, options, onStartConversation, modalities = modalities, connectInstanceUrl = connectInstanceUrl, footer = footer, settingsRows = settingsRows)
+    // Provided here, not only in the surface: the words read before it (the transcript's names) are the host's too.
+    CompositionLocalProvider(LocalChatOptions provides options) {
+        ChatView(session, watch, modifier, theme, onClose, options, onStartConversation, modalities = modalities, connectInstanceUrl = connectInstanceUrl, footer = footer, settingsRows = settingsRows)
+    }
 }
 
 /** The view itself; who hears of an end is its caller's, so a sheet can keep listening while hidden. */
@@ -172,7 +174,7 @@ private fun ChatView(
     val context by rememberUpdatedState(LocalContext.current)
     // Read through the latest composition: the actions are remembered per session, the names follow the locale.
     val names by rememberUpdatedState(
-        TranscriptNames(stringResource(R.string.touchpoint_transcript_name_you), stringResource(R.string.touchpoint_transcript_name_ai), stringResource(R.string.touchpoint_transcript_name_agent)),
+        TranscriptNames(touchpointString(R.string.touchpoint_transcript_name_you), touchpointString(R.string.touchpoint_transcript_name_ai), touchpointString(R.string.touchpoint_transcript_name_agent)),
     )
 
     LaunchedEffect(session) {
@@ -545,6 +547,30 @@ public fun TouchpointChatSheet(
     footer: (@Composable () -> Unit)? = null,
     settingsRows: List<TouchpointSettingsRow> = emptyList(),
 ) {
+    // Provided here, not only in the surface: the sheet's own words (its handle) are the host's too.
+    CompositionLocalProvider(LocalChatOptions provides options) {
+        ChatSheetBody(session = session, visible = visible, onDismiss = onDismiss, theme = theme, options = options, onContactEnded = onContactEnded, windowSize = windowSize, onWindowSizeChange = onWindowSizeChange, collapseToMini = collapseToMini, collapseToMiniOn = collapseToMiniOn, onStartConversation = onStartConversation, modalities = modalities, connectInstanceUrl = connectInstanceUrl, footer = footer, settingsRows = settingsRows)
+    }
+}
+
+@Composable
+private fun ChatSheetBody(
+    session: TouchpointSession,
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    theme: TouchpointTheme = TouchpointTheme.system(),
+    options: TouchpointChatOptions = TouchpointChatOptions.Default,
+    onContactEnded: ((EndReason) -> Unit)? = null,
+    windowSize: TouchpointWindowSize? = null,
+    onWindowSizeChange: ((TouchpointWindowSize) -> Unit)? = null,
+    collapseToMini: Boolean = false,
+    collapseToMiniOn: Flow<*>? = null,
+    onStartConversation: (suspend () -> Unit)? = null,
+    modalities: Map<String, TouchpointModalityContent> = emptyMap(),
+    connectInstanceUrl: String? = null,
+    footer: (@Composable () -> Unit)? = null,
+    settingsRows: List<TouchpointSettingsRow> = emptyList(),
+) {
     // Listening whether or not the sheet is up: a contact can end while it is closed.
     val watch = remember(session) { EndWatch() }
     WatchEnds(session, watch, onContactEnded)
@@ -664,7 +690,7 @@ private fun androidx.compose.foundation.layout.BoxScope.SheetHandle(
 ) {
     val theme = LocalTouchpointTheme.current
     val metrics = TouchpointMetrics.current()
-    val label = stringResource(R.string.touchpoint_mini_expand)
+    val label = touchpointString(R.string.touchpoint_mini_expand)
     val expand by rememberUpdatedState(onExpand)
     val collapse by rememberUpdatedState(onCollapse)
     val threshold = with(LocalDensity.current) { metrics.minimumTouchTarget.toPx() }

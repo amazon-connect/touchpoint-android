@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -58,15 +57,15 @@ public fun LiveSyncConsentSheet(
     val density = LocalDensity.current
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalTouchpointTheme provides theme, LocalDensity provides density) {
-            val title = stringResource(R.string.touchpoint_consent_title)
+            val title = touchpointString(R.string.touchpoint_consent_title)
             val metrics = TouchpointMetrics.current()
             Card(title) {
                 BasicText(title, Modifier.semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
-                Body(stringResource(R.string.touchpoint_consent_body, prompt.dataDescription, prompt.recipient))
+                Body(touchpointString(R.string.touchpoint_consent_body, prompt.dataDescription, prompt.recipient))
                 // Only a web page: the policy opens in the browser, never another scheme.
                 prompt.privacyPolicyUrl?.takeIf { it.startsWith("https://") }?.let { url ->
                     val uri = LocalUriHandler.current
-                    TextControl(stringResource(R.string.touchpoint_consent_privacy_policy)) {
+                    TextControl(touchpointString(R.string.touchpoint_consent_privacy_policy)) {
                         try {
                             uri.openUri(url)
                         } catch (_: IllegalArgumentException) {
@@ -76,8 +75,8 @@ public fun LiveSyncConsentSheet(
                     }
                 }
                 Choices {
-                    RowButton(stringResource(R.string.touchpoint_consent_allow), TouchpointIcons.Check, onAllow)
-                    RowButton(stringResource(R.string.touchpoint_consent_decline), TouchpointIcons.Close, onDecline)
+                    RowButton(touchpointString(R.string.touchpoint_consent_allow), TouchpointIcons.Check, onAllow)
+                    RowButton(touchpointString(R.string.touchpoint_consent_decline), TouchpointIcons.Close, onDecline)
                 }
             }
         }
@@ -99,14 +98,14 @@ public fun LiveSyncActionConfirmationSheet(
     val density = LocalDensity.current
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalTouchpointTheme provides theme, LocalDensity provides density) {
-            val title = stringResource(R.string.touchpoint_action_confirm_title)
+            val title = touchpointString(R.string.touchpoint_action_confirm_title)
             val metrics = TouchpointMetrics.current()
             Card(title) {
                 BasicText(title, Modifier.semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
                 Body(message)
                 Choices {
-                    RowButton(stringResource(R.string.touchpoint_consent_allow), TouchpointIcons.Check, onAllow)
-                    RowButton(stringResource(R.string.touchpoint_confirm_cancel), TouchpointIcons.Close, onCancel)
+                    RowButton(touchpointString(R.string.touchpoint_consent_allow), TouchpointIcons.Check, onAllow)
+                    RowButton(touchpointString(R.string.touchpoint_confirm_cancel), TouchpointIcons.Close, onCancel)
                 }
             }
         }
@@ -130,14 +129,14 @@ public fun LiveSyncConsentRevoke(
     CompositionLocalProvider(LocalTouchpointTheme provides theme) {
         when {
             granted ->
-                RowButton(stringResource(R.string.touchpoint_consent_revoke), TouchpointIcons.LogOut, {
+                RowButton(touchpointString(R.string.touchpoint_consent_revoke), TouchpointIcons.LogOut, {
                     stopped = true
                     onRevoke()
                 }, modifier, error = true)
             stopped -> {
                 val metrics = TouchpointMetrics.current()
                 BasicText(
-                    stringResource(R.string.touchpoint_consent_revoked),
+                    touchpointString(R.string.touchpoint_consent_revoked),
                     modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = theme.text(theme.primary60, metrics.bodyText, metrics.bodyLineHeight),
                 )
@@ -166,13 +165,13 @@ public fun PermissionDenialView(
                 Permission.MICROPHONE -> R.string.touchpoint_permission_microphone_title to R.string.touchpoint_permission_microphone_body
             }
         Column(modifier.padding(metrics.dialogPadding), verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)) {
-            BasicText(stringResource(title), Modifier.semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
-            Body(stringResource(body))
+            BasicText(touchpointString(title), Modifier.semantics { heading() }, style = theme.text(theme.primary, metrics.titleText, metrics.titleLineHeight))
+            Body(touchpointString(body))
             Choices {
                 if (denial.consequence == PermissionDenial.Consequence.VOICE_UNAVAILABLE_CHAT_REMAINS && onContinueWithChat != null) {
-                    RowButton(stringResource(R.string.touchpoint_permission_continue_with_chat), TouchpointIcons.Send, onContinueWithChat)
+                    RowButton(touchpointString(R.string.touchpoint_permission_continue_with_chat), TouchpointIcons.Send, onContinueWithChat)
                 }
-                RowButton(stringResource(R.string.touchpoint_permission_open_settings), TouchpointIcons.Settings, {
+                RowButton(touchpointString(R.string.touchpoint_permission_open_settings), TouchpointIcons.Settings, {
                     try {
                         context.startActivity(
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
