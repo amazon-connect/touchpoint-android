@@ -190,13 +190,25 @@ through `TouchpointSession.onIncomingMessages`, and whether to notify is yours.
   after the grant. Revoking consent closes the socket and clears what was advertised; granting again
   doesn't reopen it, so call `connect()` after a re-grant.
 - **The session key.** Every connect declares `protocol=2`. The service may then send a session key
-  for the conversation on the socket; the SDK consumes it (it never reaches your handlers), keeps it
-  in memory and, when you pass `sessionKeyStore` (`AndroidStores.secureStore(context)`: Keystore-
-  backed, device-only, outside backups), on disk, and sends it as `nlx-session-key` on each context
-  post. Before every reconnect it fetches a single-use, 30-second ticket from `.../reconnect-ticket`
-  and connects with `ticket=`; a refused ticket drops the key. The key and ticket are never logged,
-  and the key never goes in a URL. `teardown()` (the contact ended) deletes it. A 403 refreshes the
-  API key once and retries once; a second 403 is reported as it is, with no further refresh.
+  for the conversation on the socket. The SDK:
+  - consumes it (it never reaches your handlers) and keeps it in memory and, when you pass
+    `sessionKeyStore` (`AndroidStores.secureStore(context)`: Keystore-backed, device-only, outside
+    backups), in one item per contact, read back for up to 7 days;
+  - holds a fresh connection's context posts until the key arrives, for up to 2.5 s, so the first post
+    carries it, and sends it as `nlx-session-key` on every context post;
+  - before every reconnect, exchanges it for a single-use, 30-second ticket from `.../reconnect-ticket`
+    and connects with `ticket=`. A ticket refused after an API-key refresh, two 404s in a row, or an
+    answer that is unreadable twice drops the key; throttling, server errors and network failures keep
+    it and back off;
+  - shares it with every client for the same contact in the process. Connecting a client stops any
+    other client for that contact, which reports `InvalidConfiguration` and stays stopped while the
+    newer one runs: two key holders would otherwise keep knocking each other's sockets off.
+
+  The key and ticket are never logged, and the key never goes in a URL. `teardown()` (the contact
+  ended) deletes it. `LiveSyncClient.sessionKey` reads it, only for a Live Sync request your app sends
+  itself (a Live Sync Script step): it is a bearer secret for the conversation. A 403 refreshes the API
+  key once and retries once; a refused handshake then backs off, refreshing again on every fifth
+  refusal until a socket opens.
 
 ## Screen sharing
 

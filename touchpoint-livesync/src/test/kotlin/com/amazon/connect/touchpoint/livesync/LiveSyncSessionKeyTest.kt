@@ -3,6 +3,7 @@ package com.amazon.connect.touchpoint.livesync
 import com.amazon.connect.touchpoint.core.InMemorySecureStore
 import com.amazon.connect.touchpoint.core.SecureStore
 import com.amazon.connect.touchpoint.core.SecureStoreAccessibility
+import com.amazon.connect.touchpoint.livesync.internal.LiveSyncConversations
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncSessionKey
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -17,13 +18,20 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val KEY = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
 private const val NEW_KEY = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
 private const val TICKET_1 = "111111111111111111111111111111111111111111_"
 private const val TICKET_2 = "222222222222222222222222222222222222222222_"
 private const val CONVERSATION = "4411ca47-96d8-4bc8-88d8-1b7a6a1dcd98"
-private const val STORE_ENTRY = "livesync.sessionKey.$CONVERSATION"
+private val STORE_ENTRY = LiveSyncSessionKey.itemFor(CONVERSATION)
+
+/** The key in the store's record for [CONVERSATION], or `null`. */
+private suspend fun storedKey(store: SecureStore): String? =
+    store.get(STORE_ENTRY)?.let { Json.parseToJsonElement(it.toString(Charsets.UTF_8)).jsonObject["sessionKey"]?.jsonPrimitive?.content }
+
+private fun record(key: String, savedAt: Long) = """{"sessionKey":"$key","savedAt":$savedAt}""".toByteArray()
 
 private fun keyFrame(
     key: String = KEY,
@@ -72,7 +80,7 @@ class LiveSyncSessionKeyTest {
             assertNull(poster.requests.firstOrNull()?.headers?.get("nlx-session-key"))
             socket.frame(keyFrame())
             assertTrue(eventually { store.get(STORE_ENTRY) != null })
-            assertEquals(KEY, store.get(STORE_ENTRY)!!.toString(Charsets.UTF_8))
+            assertEquals(KEY, storedKey(store))
             assertEquals(listOf(SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY), store.allAccessibility().distinct())
             client.sendContext(scopes = listOf("accounts"))
             val request = poster.requests.last()
@@ -102,7 +110,7 @@ class LiveSyncSessionKeyTest {
             assertNull(store.get(STORE_ENTRY))
             socket.frame(keyFrame())
             socket.frame(keyFrame(NEW_KEY))
-            assertTrue(eventually { store.get(STORE_ENTRY)?.toString(Charsets.UTF_8) == NEW_KEY })
+            assertTrue(eventually { storedKey(store) == NEW_KEY })
             client.sendContext(scopes = listOf("b"))
             assertEquals(NEW_KEY, poster.requests.last().headers["nlx-session-key"])
             client.close()
@@ -214,7 +222,7 @@ class LiveSyncSessionKeyTest {
         }
 
     @Test
-    fun `a handshake refused with 403 refreshes the API key once, retries at once, then backs off without refreshing again`() =
+    fun `a handshake refused with 403 refreshes the API key once, retries at once, then backs off refreshing on every fifth refusal`() =
         runBlocking {
             val credentials = FakeCredentialSource()
             val transports = FakeTransportFactory()
@@ -232,6 +240,10 @@ class LiveSyncSessionKeyTest {
             backedOff.end(LiveSyncException.HttpFailure(403, null))
             assertNotNull(transports.waitFor(4))
             assertEquals(1, credentials.invalidations)
+            // Refusals 2 to 6 after the first refresh: the fifth of them refreshes again, once.
+            for (n in 4..7) assertNotNull(transports.waitFor(n)).end(LiveSyncException.HttpFailure(403, null))
+            assertNotNull(transports.waitFor(8))
+            assertEquals(2, credentials.invalidations)
             assertEquals(List(2) { LiveSyncException.HttpFailure(403, null) }, errors.toList().take(2))
             assertTrue(client.connectionState.value != LiveSyncConnectionState.Disconnected)
             client.close()
@@ -255,7 +267,7 @@ class LiveSyncSessionKeyTest {
         }
 
     @Test
-    fun `a relaunched client reads the stored key, and a different conversation or a teardown deletes it`() =
+    fun `a relaunched client reads the stored key, a teardown deletes it, and another conversation leaves it alone`() =
         runBlocking {
             val store = InMemorySecureStore()
             val firstTransports = FakeTransportFactory()
@@ -275,14 +287,13 @@ class LiveSyncSessionKeyTest {
             assertNull(store.get(STORE_ENTRY))
             relaunched.close()
 
-            // A key left behind for another conversation is deleted when this one starts.
-            store.set(STORE_ENTRY, KEY.toByteArray(), SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
-            store.set("livesync.sessionKey.conversation", CONVERSATION.toByteArray(), SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
+            // One item per contact: another conversation, which may be live too, neither reads nor deletes it.
+            store.set(STORE_ENTRY, record(KEY, System.currentTimeMillis()), SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
             val otherTransports = FakeTransportFactory()
             val other = makeTestClient(transports = otherTransports, configuration = testConfiguration.copy(conversationId = "another-conversation"), sessionKeyStore = store)
             other.connect()
             assertNull(assertNotNull(otherTransports.waitFor(1)).query()["ticket"])
-            assertNull(store.get(STORE_ENTRY))
+            assertEquals(KEY, storedKey(store))
             other.close()
         }
 
@@ -292,7 +303,7 @@ class LiveSyncSessionKeyTest {
             val conversationId = configuration().conversationId
             val backing = InMemorySecureStore()
             val stored = "A".repeat(43)
-            LiveSyncSessionKey(conversationId, backing).put(stored)
+            LiveSyncSessionKey(conversationId, backing) { System.currentTimeMillis() }.put(stored)
             // A store that fails its first read (the device still locked after a relaunch), then works.
             var failuresLeft = 1
             val flaky =
@@ -310,12 +321,229 @@ class LiveSyncSessionKeyTest {
 
                     override suspend fun delete(key: String) = backing.delete(key)
                 }
-            val relaunched = LiveSyncSessionKey(conversationId, flaky)
+            val relaunched = LiveSyncSessionKey(conversationId, flaky) { System.currentTimeMillis() }
             assertNull(relaunched.get())
             assertEquals(stored, relaunched.get())
+        }
+
+
+    @Test
+    fun `a fresh connection's first context post waits for the key and carries it`() =
+        runBlocking {
+            val transports = FakeTransportFactory()
+            val poster = FakePoster()
+            val wait = GateSleeper()
+            val client = makeTestClient(transports = transports, poster = poster, keyWait = 2500.milliseconds, keyWaitSleeper = wait)
+            // Context advertised before the socket opens: posted on open, which is before the key comes.
+            client.sendContext(scopes = listOf("accounts"))
+            val socket = connected(client, transports)
+            delay50()
+            assertTrue(poster.requests.none { it.url.endsWith("/context") }, "the post went before the key")
+            socket.frame(keyFrame())
+            assertTrue(eventually { poster.requests.any { it.url.endsWith("/context") } })
+            assertEquals(KEY, poster.requests.single { it.url.endsWith("/context") }.headers["nlx-session-key"])
+            assertEquals(KEY, client.sessionKey)
+            client.close()
+        }
+
+    @Test
+    fun `without a key the wait ends and the post goes, and after two keyless conversations a host isn't waited on`() =
+        runBlocking {
+            val registry = LiveSyncConversations()
+            suspend fun keyless(conversationId: String): Pair<FakePoster, GateSleeper> {
+                val transports = FakeTransportFactory()
+                val poster = FakePoster()
+                val wait = GateSleeper()
+                val client =
+                    makeTestClient(
+                        transports = transports, poster = poster, registry = registry, keyWait = 2500.milliseconds, keyWaitSleeper = wait,
+                        configuration = testConfiguration.copy(conversationId = conversationId),
+                    )
+                client.sendContext(scopes = listOf("a"))
+                connected(client, transports)
+                if (wait.pending > 0 || eventually { wait.pending > 0 }) {
+                    assertTrue(poster.requests.none { it.url.endsWith("/context") })
+                    wait.fire()
+                }
+                assertTrue(eventually { poster.requests.any { it.url.endsWith("/context") } })
+                assertNull(poster.requests.single { it.url.endsWith("/context") }.headers["nlx-session-key"])
+                client.close()
+                return poster to wait
+            }
+            assertEquals(1, keyless("conversation-one").second.armed)
+            assertEquals(1, keyless("conversation-two").second.armed)
+            // The host has now shown twice that it issues no key: the third conversation's post isn't held.
+            assertEquals(0, keyless("conversation-three").second.armed)
+        }
+
+    @Test
+    fun `a post refused with 403 before the key arrived is sent again with it, without an API-key refresh`() =
+        runBlocking {
+            val credentials = FakeCredentialSource()
+            val transports = FakeTransportFactory()
+            lateinit var socket: FakeTransport
+            lateinit var client: LiveSyncClient
+            val poster =
+                object : ContextPosterProbe() {
+                    override suspend fun answer(request: com.amazon.connect.touchpoint.livesync.internal.HttpRequestSpec): Pair<Int, String?> {
+                        if (request.headers["nlx-session-key"] != null) return 200 to null
+                        // The key lands while this post is on its way, and the post is refused.
+                        socket.frame(keyFrame())
+                        assertTrue(eventually { client.sessionKey != null })
+                        return 403 to null
+                    }
+                }
+            client = makeTestClient(credentials = credentials, transports = transports, poster = poster.fake)
+            socket = connected(client, transports)
+            client.sendContext(scopes = listOf("a"))
+            val posts = poster.fake.requests.filter { it.url.endsWith("/context") }
+            assertEquals(listOf(null, KEY), posts.map { it.headers["nlx-session-key"] })
+            assertEquals(0, credentials.invalidations)
+            client.close()
+        }
+
+    @Test
+    fun `a 404 from reconnect-ticket backs off keeping the key, and a second in a row drops it`() =
+        runBlocking {
+            val transports = FakeTransportFactory()
+            val poster = FakePoster()
+            val sleeper = ManualSleeper()
+            val store = InMemorySecureStore()
+            val client = makeTestClient(transports = transports, poster = poster, sleeper = sleeper, sessionKeyStore = store)
+            connected(client, transports).frame(keyFrame())
+            assertTrue(eventually { storedKey(store) == KEY })
+            poster.ticketAnswers += 404 to null
+            poster.ticketAnswers += 404 to null
+            transports.waitFor(1)!!.end()
+            val second = assertNotNull(transports.waitFor(2))
+            assertNull(second.query()["ticket"])
+            assertEquals(2, ticketRequests(poster).size)
+            assertEquals(2, sleeper.slept.size) // the dropped socket, then the first 404, backed off
+            assertNull(storedKey(store))
+            assertNull(client.sessionKey)
+            client.close()
+        }
+
+    @Test
+    fun `an unreadable ticket or a 400 is asked again once, then the key is dropped`() =
+        runBlocking {
+            for (answer in listOf(200 to """{"ticket":"short"}""", 200 to "not json", 400 to null)) {
+                val transports = FakeTransportFactory()
+                val poster = FakePoster()
+                val client = makeTestClient(transports = transports, poster = poster)
+                connected(client, transports).frame(keyFrame())
+                assertTrue(eventually { client.sessionKey == KEY })
+                poster.ticketAnswers += answer
+                poster.ticketAnswers += answer
+                transports.waitFor(1)!!.end()
+                assertNull(assertNotNull(transports.waitFor(2)).query()["ticket"], "for $answer")
+                assertEquals(2, ticketRequests(poster).size, "for $answer")
+                assertNull(client.sessionKey, "for $answer")
+                client.close()
+            }
+        }
+
+    @Test
+    fun `a 401 from reconnect-ticket refreshes once, then backs off and keeps the key`() =
+        runBlocking {
+            val transports = FakeTransportFactory()
+            val poster = FakePoster()
+            val credentials = FakeCredentialSource()
+            val client = makeTestClient(transports = transports, poster = poster, credentials = credentials)
+            connected(client, transports).frame(keyFrame())
+            assertTrue(eventually { client.sessionKey == KEY })
+            poster.ticketAnswers += 401 to null
+            poster.ticketAnswers += 401 to null
+            poster.ticketAnswers += 200 to ticketBody(TICKET_1)
+            transports.waitFor(1)!!.end()
+            assertEquals(TICKET_1, assertNotNull(transports.waitFor(2)).query()["ticket"])
+            assertEquals(1, credentials.invalidations)
+            assertEquals(KEY, client.sessionKey)
+            client.close()
+        }
+
+    @Test
+    fun `a newer client for the same contact takes over, shares the key, and the older one stays stopped`() =
+        runBlocking {
+            val registry = LiveSyncConversations()
+            val store = InMemorySecureStore()
+            val olderTransports = FakeTransportFactory()
+            val older = makeTestClient(transports = olderTransports, registry = registry, sessionKeyStore = store)
+            val errors = Collections.synchronizedList(mutableListOf<LiveSyncException>())
+            older.onError = { errors += it }
+            connected(older, olderTransports).frame(keyFrame())
+            assertTrue(eventually { older.sessionKey == KEY })
+
+            val poster = FakePoster()
+            poster.ticketAnswers += 200 to ticketBody(TICKET_1)
+            val newerTransports = FakeTransportFactory()
+            val newer = makeTestClient(transports = newerTransports, poster = poster, registry = registry)
+            // The same key, before any connection: a replacement never asks for a spare one.
+            assertEquals(KEY, newer.sessionKey)
+            newer.connect()
+            assertEquals(TICKET_1, assertNotNull(newerTransports.waitFor(1)).query()["ticket"])
+            assertTrue(eventually { older.connectionState.value == LiveSyncConnectionState.Disconnected })
+            assertTrue(eventually { errors.any { it is LiveSyncException.InvalidConfiguration } })
+            // Stopped while the newer one runs: neither connect nor a foreground resume takes the contact back.
+            older.connect()
+            older.enterForeground()
+            delay50()
+            assertEquals(1, olderTransports.count)
+            // Its teardown doesn't take the key from the client running on it.
+            older.teardown()
+            assertEquals(KEY, newer.sessionKey)
+            assertEquals(KEY, storedKey(store))
+            newer.teardown()
+            assertNull(newer.sessionKey)
+            assertNull(storedKey(store))
+            older.close()
+            newer.close()
+        }
+
+    @Test
+    fun `a stored key older than seven days, or dated in the future, is deleted rather than used`() =
+        runBlocking {
+            val now = 1_000_000_000_000L
+            for (savedAt in listOf(now - LiveSyncSessionKey.MAXIMUM_AGE_MS, now + LiveSyncSessionKey.CLOCK_SKEW_MS + 1)) {
+                val store = InMemorySecureStore()
+                store.set(STORE_ENTRY, record(KEY, savedAt), SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
+                assertNull(LiveSyncSessionKey(CONVERSATION, store) { now }.get())
+                assertNull(store.get(STORE_ENTRY))
+            }
+            val store = InMemorySecureStore()
+            store.set(STORE_ENTRY, record(KEY, now - LiveSyncSessionKey.MAXIMUM_AGE_MS + 60_000), SecureStoreAccessibility.WHEN_UNLOCKED_THIS_DEVICE_ONLY)
+            assertEquals(KEY, LiveSyncSessionKey(CONVERSATION, store) { now }.get())
+        }
+
+    @Test
+    fun `a key frame after teardown is not taken`() =
+        runBlocking {
+            val transports = FakeTransportFactory()
+            val store = InMemorySecureStore()
+            val client = makeTestClient(transports = transports, sessionKeyStore = store)
+            val socket = connected(client, transports)
+            client.teardown()
+            socket.frame(keyFrame())
+            delay50()
+            assertNull(client.sessionKey)
+            assertNull(store.get(STORE_ENTRY))
+            client.close()
         }
 
     private suspend fun delay50() = kotlinx.coroutines.delay(50)
 
     private fun configuration() = testConfiguration
+}
+
+/** A poster whose answer a test computes per request. */
+internal abstract class ContextPosterProbe {
+    abstract suspend fun answer(request: com.amazon.connect.touchpoint.livesync.internal.HttpRequestSpec): Pair<Int, String?>
+
+    val fake: FakePoster =
+        object : FakePoster() {
+            override suspend fun post(request: com.amazon.connect.touchpoint.livesync.internal.HttpRequestSpec): Pair<Int, String?> {
+                requests += request
+                return answer(request)
+            }
+        }
 }

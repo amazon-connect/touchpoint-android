@@ -73,7 +73,7 @@ expect_pass "C21 real: every library src/main passes" sh "$S/lint.sh"
 
 echo "scan-secrets.sh"
 expect_pass "D1 clean fixture passes" sh "$S/scan-secrets.sh" "$F/scan/clean.txt"
-expect_count 8 "secret-scan: " "D2 must-fail fixture: all 8 findings" sh "$S/scan-secrets.sh" "$F/scan/must-fail.txt"
+expect_count 9 "secret-scan: " "D2 must-fail fixture: all 9 findings" sh "$S/scan-secrets.sh" "$F/scan/must-fail.txt"
 # The internal patterns exist only in internal checkouts; a public tree runs D2 alone.
 if [ -f "$S/internal/scan-patterns.txt" ]; then
     expect_count 11 "secret-scan: " "D2i internal must-fail fixture: all 11 findings" sh "$S/scan-secrets.sh" "$S/internal/scan-must-fail.txt"

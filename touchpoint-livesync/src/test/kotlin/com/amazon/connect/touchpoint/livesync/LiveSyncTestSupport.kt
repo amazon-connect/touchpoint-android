@@ -125,7 +125,7 @@ internal class FakeCredentialSource(
 }
 
 /** The context API, recorded; answers with [status] and [body], or throws [failure]. */
-internal class FakePoster(
+internal open class FakePoster(
     @Volatile var status: Int = 200,
     @Volatile var body: String? = null,
 ) : ContextPoster {
@@ -169,8 +169,17 @@ internal fun makeTestClient(
     staleContact: Duration? = null,
     idleSleeper: LiveSyncSleeper = GateSleeper(),
     sessionKeyStore: SecureStore? = null,
+    // Its own by default: every test's client has the same contact, and the shared one would carry keys across tests.
+    registry: com.amazon.connect.touchpoint.livesync.internal.LiveSyncConversations = com.amazon.connect.touchpoint.livesync.internal.LiveSyncConversations(),
+    // Off by default, so a test that isn't about the key wait never has a post held for one.
+    keyWait: Duration? = null,
+    keyWaitSleeper: LiveSyncSleeper = GateSleeper(),
+    now: () -> Long = System::currentTimeMillis,
 ): LiveSyncClient =
-    LiveSyncClient(configuration, credentials, consent, reconnection, autoConnect = false, Dispatchers.Unconfined, poster, transports, sleeper, idleReconnect, staleContact, idleSleeper, sessionKeyStore)
+    LiveSyncClient(
+        configuration, credentials, consent, reconnection, autoConnect = false, Dispatchers.Unconfined, poster, transports, sleeper, idleReconnect, staleContact, idleSleeper, sessionKeyStore,
+        registry = registry, keyWait = keyWait, keyWaitSleeper = keyWaitSleeper, now = now,
+    )
 
 /** A sleeper that waits until a test releases it: the guards' timers, fired on demand. */
 internal class GateSleeper : LiveSyncSleeper {
@@ -185,6 +194,9 @@ internal class GateSleeper : LiveSyncSleeper {
 
     /** Lets every timer armed so far fire. */
     fun fire() = synchronized(waiting) { waiting.forEach { it.complete(Unit) } }
+
+    /** How many timers have been armed. */
+    val armed: Int get() = waiting.size
 }
 
 internal suspend fun eventually(

@@ -17,12 +17,14 @@ import com.amazon.connect.touchpoint.core.TouchpointSession
 import com.amazon.connect.touchpoint.livesync.internal.ContextPoster
 import com.amazon.connect.touchpoint.livesync.internal.HttpRequestSpec
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncHttp
+import com.amazon.connect.touchpoint.livesync.internal.LiveSyncConversations
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncSessionKey
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncSleeper
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncTransport
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncTransportEvent
 import com.amazon.connect.touchpoint.livesync.internal.LiveSyncTransportFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +55,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** State of the action socket. */
@@ -135,6 +138,11 @@ public class LiveSyncClient internal constructor(
     public val staleContactThreshold: Duration? = null,
     private val idleSleeper: LiveSyncSleeper = LiveSyncSleeper { delay(it) },
     sessionKeyStore: SecureStore? = null,
+    private val registry: LiveSyncConversations = LiveSyncConversations.shared,
+    /** How long a fresh connection's context posts wait for its session key. `null`: they don't. */
+    private val keyWait: Duration? = KEY_WAIT,
+    private val keyWaitSleeper: LiveSyncSleeper = LiveSyncSleeper { delay(it) },
+    now: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable,
     LiveSyncControl {
     /**
@@ -149,9 +157,10 @@ public class LiveSyncClient internal constructor(
      *   `null`, zero or negative disables it: a zero guard would reconnect without pause, for ever.
      * @param staleContactThreshold the stale-contact diagnostic; 45 s, past an assistant's greeting.
      *   `null`, zero or negative disables it.
-     * @param sessionKeyStore where the conversation's session key is kept across an app relaunch:
+     * @param sessionKeyStore where the conversation's [sessionKey] is kept across an app relaunch:
      *   normally `AndroidStores.secureStore(context)`, which is Keystore-backed, device-only and outside
-     *   backups. `null` keeps the key in memory only.
+     *   backups. One item per contact, read back for up to 7 days. `null` keeps the key in memory
+     *   only: after a relaunch the service must issue another, and it issues only a few per conversation.
      */
     public constructor(
         configuration: LiveSyncConfiguration,
@@ -169,8 +178,50 @@ public class LiveSyncClient internal constructor(
         idleReconnectThreshold, staleContactThreshold, LiveSyncSleeper { delay(it) }, sessionKeyStore,
     )
 
-    // The session key of this conversation, apart from the API credentials; see [LiveSyncSessionKey].
-    private val sessionKey = LiveSyncSessionKey(configuration.conversationId, sessionKeyStore)
+    // The conversation in the process-wide registry: the API host and the contact.
+    private val conversationScope = "${configuration.apiHost}|${configuration.conversationId}"
+
+    // The session key of this conversation, apart from the API credentials, shared by every client for
+    // it in the process; see [LiveSyncSessionKey].
+    private val sessionKeys = registry.sessionKey(conversationScope, configuration.conversationId, sessionKeyStore, now)
+
+    /**
+     * The session key the service issued for this conversation, or `null` before one arrives (and
+     * always against a service that issues none).
+     *
+     * The SDK presents it itself on every request it makes. Read it only to present it on a Live Sync
+     * request your app sends on its own, such as a Live Sync Script step, as the `nlx-session-key`
+     * header: once a conversation has a key, the service may refuse such requests without it. It is a
+     * bearer secret for the conversation: never log it, put it in a URL, or send it anywhere but the
+     * Live Sync API.
+     */
+    public val sessionKey: String? get() = sessionKeys.current
+
+    // What the registry sees of this client. Held here, weakly there: a client nobody keeps drops out.
+    private val owner =
+        object : LiveSyncConversations.Owner {
+            override val isRunning: Boolean get() = synchronized(lock) { loop != null }
+
+            override fun supersede() = this@LiveSyncClient.supersede()
+        }
+
+    // Set when a newer client for the same conversation took over: this one stays stopped while that one runs.
+    @Volatile private var superseded = false
+
+    // Counts opened sockets. A context post belongs to the connection it was scheduled on.
+    @Volatile private var connectionCount = 0
+
+    // Whether the socket being opened, and the one open now, were opened with a reconnect ticket.
+    @Volatile private var nextConnectionUsesTicket = false
+    @Volatile private var connectionUsesTicket = false
+
+    // While a fresh connection waits for its session key, context posts wait for this. It completes when
+    // the key arrives, after [keyWait], or with the connection.
+    @Volatile private var keyHold: CompletableDeferred<Unit>? = null
+    @Volatile private var keyHoldTimer: Job? = null
+
+    // Consecutive 404s from the reconnect-ticket route.
+    private var ticketNotFoundStreak = 0
 
     private val confined = Dispatchers.Default.limitedParallelism(1)
 
@@ -374,11 +425,26 @@ public class LiveSyncClient internal constructor(
 
     /** Opens the action socket. Does nothing when already connecting or connected, or after [close]. */
     public fun connect() {
+        // Read before taking this client's lock: another client's state is behind its own.
+        val newer = registry.owner(conversationScope)?.takeIf { it !== owner && it.isRunning }
         synchronized(lock) {
             if (closed || tornDown || loop != null) return
+            if (superseded && newer != null) return
+            superseded = false
             val gen = ++generation
             loop = scope.launch { runLoop(gen) }
         }
+        // Running first, then the claim: a host that reconnects the client it replaced finds this one
+        // running, and that client's connect does nothing.
+        registry.claim(conversationScope, owner)?.takeIf { it.isRunning }?.supersede()
+    }
+
+    // A newer client for this conversation took over.
+    private fun supersede() {
+        superseded = true
+        resumeOnForeground = false
+        disconnect()
+        scope.launch { report(LiveSyncException.InvalidConfiguration("another Live Sync client for this conversation took over")) }
     }
 
     /**
@@ -403,6 +469,8 @@ public class LiveSyncClient internal constructor(
     override fun close() {
         synchronized(lock) { closed = true }
         disconnect()
+        registry.release(conversationScope, owner)
+        cancelKeyHold()
         scope.cancel()
     }
 
@@ -437,6 +505,8 @@ public class LiveSyncClient internal constructor(
     public fun enterForeground() {
         if (tornDown || !resumeOnForeground) return
         resumeOnForeground = false
+        // A newer client took the conversation while this one was in the background: it keeps it.
+        if (registry.owner(conversationScope)?.let { it !== owner && it.isRunning } == true) return
         connect()
     }
 
@@ -449,9 +519,13 @@ public class LiveSyncClient internal constructor(
         tornDown = true
         resumeOnForeground = false
         disconnect()
-        // The contact has ended: its session key goes with it, from memory and the store. [close]
-        // keeps it, as a client is also closed to be replaced by another for the same conversation.
-        sessionKey.clear()
+        registry.release(conversationScope, owner)
+        cancelKeyHold()
+        // The contact has ended: its session key goes with it, from memory and the store, unless a newer
+        // client for the same conversation runs on it. [close] keeps it, as a client is also closed to
+        // be replaced by another for the same conversation.
+        val anotherRuns = registry.owner(conversationScope)?.let { it !== owner && it.isRunning } == true
+        if (!anotherRuns) sessionKeys.clear()
         withContext(confined) {
             advertisedContext = LiveSyncContext()
             hasContextToSend = false
@@ -557,8 +631,10 @@ public class LiveSyncClient internal constructor(
 
     private suspend fun runLoop(gen: Int) {
         var attempt = 0
-        // Whether a refused handshake has already had its one API-key refresh since the socket last opened.
+        // Whether a refused handshake has had its first API-key refresh since a socket last opened, and
+        // how many refusals came since the last refresh.
         var handshakeRefreshed = false
+        var refusalsSinceRefresh = 0
 
         // Returns false when the loop should stop: cancelled, or the policy allows no retries at all.
         // Otherwise it keeps trying for ever at the capped delay: a dropped socket must not end the
@@ -574,20 +650,22 @@ public class LiveSyncClient internal constructor(
         try {
             while (currentCoroutineContext().isActive && current(gen)) {
                 // A held session key means this is a reconnect: a fresh single-use ticket goes with it.
+                // Without one the service would spend a spare key on this connection.
                 var ticket: String? = null
-                val heldKey = sessionKey.get()
+                val heldKey = sessionKeys.get()
                 if (heldKey != null) {
                     when (val outcome = fetchReconnectTicket(heldKey)) {
                         is TicketOutcome.Ticket -> ticket = outcome.value
                         TicketOutcome.None -> Unit
-                        is TicketOutcome.Failed -> {
-                            report(outcome.error)
-                            if (outcome.error is LiveSyncException.InvalidConfiguration) {
-                                setState(gen, LiveSyncConnectionState.Disconnected)
-                                return
-                            }
+                        TicketOutcome.RetryLater -> {
                             if (!backOff()) break
                             continue
+                        }
+                        is TicketOutcome.Failed -> {
+                            // A configuration error: it cannot heal by waiting.
+                            report(outcome.error)
+                            setState(gen, LiveSyncConnectionState.Disconnected)
+                            return
                         }
                     }
                 }
@@ -604,6 +682,7 @@ public class LiveSyncClient internal constructor(
                         if (!backOff()) break
                         continue
                     }
+                nextConnectionUsesTicket = ticket != null
                 setState(gen, if (attempt == 0) LiveSyncConnectionState.Connecting else LiveSyncConnectionState.Reconnecting(attempt))
                 val socket = transports.makeTransport()
                 val previous =
@@ -623,6 +702,14 @@ public class LiveSyncClient internal constructor(
                             null
                         }
                     events?.collect { event ->
+                        // The session key first, even on a loop that is stopping: the service counts it as
+                        // delivered, so dropping it would leave the conversation locked to a key nobody
+                        // holds. It is the service's, not a command, and not the assistant's activity: it
+                        // resets neither the backoff nor the stale-contact watch.
+                        if (event is LiveSyncTransportEvent.Text && consumeSessionKey(event.text)) {
+                            if (!current(gen)) socket.close()
+                            return@collect
+                        }
                         if (!current(gen)) {
                             socket.close()
                             return@collect
@@ -630,14 +717,18 @@ public class LiveSyncClient internal constructor(
                         when (event) {
                             LiveSyncTransportEvent.Opened -> {
                                 handshakeRefreshed = false
+                                refusalsSinceRefresh = 0
                                 hasReceivedFrame = false
+                                connectionCount += 1
+                                connectionUsesTicket = nextConnectionUsesTicket
                                 setConnected(gen, true)
                                 restartIdleGuard(socket)
-                                sendPendingContext()
+                                startKeyHoldIfNeeded()
+                                val connection = connectionCount
+                                // Not on the socket's lane while a key is awaited: the key comes on it.
+                                if (keyHold != null) scope.launch { sendPendingContext(connection) } else sendPendingContext(connection)
                             }
                             is LiveSyncTransportEvent.Text -> {
-                                // The session key is the server's, not a command: consumed before anything else.
-                                if (consumeSessionKey(event.text)) return@collect
                                 // The backoff resets on a frame, not the handshake: a server that
                                 // accepts and drops at once must not be retried at the first delay for ever.
                                 attempt = 0
@@ -655,6 +746,7 @@ public class LiveSyncClient internal constructor(
                     socket.close()
                     synchronized(lock) { if (transport === socket) transport = null }
                     setConnected(gen, false)
+                    cancelKeyHold()
                     stopIdleGuard()
                     stopStaleWatch()
                 }
@@ -672,14 +764,22 @@ public class LiveSyncClient internal constructor(
                 val error = socket.terminationError
                 if (error is LiveSyncException.HttpFailure && error.statusCode == FORBIDDEN) {
                     // The same 403 answers a bad API key, a bad session key and an unknown conversation:
-                    // refresh the API key once and retry at once. A second refusal is reported and backed
-                    // off like any other failure, without refreshing the key again: an unknown
-                    // conversation can become known (a chat page may connect before the service has the
-                    // conversation), and Live Sync must not give up while the call may still be live.
+                    // refresh the API key once and retry at once. After that, back off like any other
+                    // failure, refreshing again only on every [REFUSALS_PER_REFRESH]th refusal until a
+                    // socket opens: an unknown conversation can become known (a chat page may connect
+                    // before the service has the conversation), a key the host rotated after the first
+                    // refresh is still picked up, and a refusal a fresh key cannot fix never hammers the
+                    // host's backend. Live Sync must not give up while the call may still be live.
                     if (handshakeRefreshed) {
                         report(error)
+                        refusalsSinceRefresh += 1
+                        if (refusalsSinceRefresh >= REFUSALS_PER_REFRESH) {
+                            refusalsSinceRefresh = 0
+                            credentials.invalidateLiveSyncCredentials()
+                        }
                     } else {
                         handshakeRefreshed = true
+                        refusalsSinceRefresh = 0
                         credentials.invalidateLiveSyncCredentials()
                         retryNow = true
                     }
@@ -716,55 +816,148 @@ public class LiveSyncClient internal constructor(
     }
 
     private sealed interface TicketOutcome {
+        /** Connect with this ticket. */
         data class Ticket(val value: String) : TicketOutcome
 
-        /** No ticket: the key was refused and dropped, so the socket connects without one. */
+        /** The key was dropped: connect without a ticket, which lets the service issue another. */
         data object None : TicketOutcome
 
+        /** A passing failure, already reported: back off, keep the key, ask again next attempt. */
+        data object RetryLater : TicketOutcome
+
+        /** A configuration error: the loop stops. */
         data class Failed(val error: LiveSyncException) : TicketOutcome
     }
 
     /**
-     * `POST /nlu/c/<deploymentKey>/connect-<language>/reconnect-ticket` with the session key: a
-     * single-use ticket valid for 30 s, fetched fresh before every connect and never kept. A 403
-     * refreshes the API key once; a second one drops the session key, which the server may reissue.
+     * Exchanges the session key for a single-use reconnect ticket, valid for 30 s, fetched fresh before
+     * every connect and never kept: `POST /nlu/c/<deploymentKey>/connect-<language>/reconnect-ticket`
+     * with `{conversationId}`.
+     *
+     * - A 403 refreshes the API key once and asks again; a second means the service no longer takes this
+     *   key, which is dropped. A 401 refreshes once too, then backs off and keeps the key.
+     * - A 400 or an unreadable answer is asked again once, then the key is dropped: neither heals.
+     * - A 404 backs off; a second in a row drops the key (a service without the route).
+     * - A 429, a 5xx and a network failure back off and keep the key.
+     *
+     * Nothing reported carries the response body: the success body is the ticket.
      */
     private suspend fun fetchReconnectTicket(key: String): TicketOutcome {
-        val response =
-            try {
-                sendRefreshingOnce {
-                    val creds = vendCredentials()
-                    configuration.validate(creds)
-                    val headers = buildMap {
-                        put("Content-Type", "application/json")
-                        put("nlx-api-key", creds.apiKey)
-                        put("nlx-session-key", key)
-                        configuration.userAgent?.let { put("User-Agent", it) }
-                    }
-                    HttpRequestSpec(configuration.reconnectTicketUrl(creds), headers, buildJsonObject { put("conversationId", configuration.conversationId) }.toString())
+        var refreshed = false
+        var retried = false
+        while (true) {
+            val (status, body) =
+                try {
+                    sendTicketRequest(key)
+                } catch (e: LiveSyncException) {
+                    if (e is LiveSyncException.InvalidConfiguration) return TicketOutcome.Failed(e)
+                    report(e)
+                    return TicketOutcome.RetryLater
                 }
-            } catch (e: LiveSyncException) {
-                return TicketOutcome.Failed(e)
+            if (status != NOT_FOUND) ticketNotFoundStreak = 0
+            when (status) {
+                HTTP_OK -> {
+                    val ticket =
+                        try {
+                            ((Json.parseToJsonElement(body.orEmpty()) as? JsonObject)?.get("ticket") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        } catch (e: Exception) {
+                            null
+                        }
+                    if (ticket != null && LiveSyncSessionKey.isWellFormed(ticket)) return TicketOutcome.Ticket(ticket)
+                    if (!retried) {
+                        retried = true
+                        continue
+                    }
+                    return dropSessionKey(LiveSyncException.RequestFailed("the reconnect ticket request was not accepted"))
+                }
+                UNAUTHORIZED, FORBIDDEN -> {
+                    if (!refreshed) {
+                        refreshed = true
+                        credentials.invalidateLiveSyncCredentials()
+                        continue
+                    }
+                    // A 401 speaks of the API key, not the session key: keep the key and try later.
+                    if (status == UNAUTHORIZED) {
+                        report(LiveSyncException.HttpFailure(status, null))
+                        return TicketOutcome.RetryLater
+                    }
+                    return dropSessionKey(LiveSyncException.HttpFailure(status, null))
+                }
+                NOT_FOUND -> {
+                    ticketNotFoundStreak += 1
+                    if (ticketNotFoundStreak < 2) {
+                        report(LiveSyncException.HttpFailure(status, null))
+                        return TicketOutcome.RetryLater
+                    }
+                    ticketNotFoundStreak = 0
+                    return dropSessionKey(LiveSyncException.HttpFailure(status, null))
+                }
+                BAD_REQUEST -> {
+                    if (!retried) {
+                        retried = true
+                        continue
+                    }
+                    return dropSessionKey(LiveSyncException.RequestFailed("the reconnect ticket request was not accepted"))
+                }
+                else -> {
+                    report(LiveSyncException.HttpFailure(status, null))
+                    return TicketOutcome.RetryLater
+                }
             }
-        val (status, body) = response ?: return TicketOutcome.Failed(LiveSyncException.RequestFailed("no request was sent"))
-        if (status == FORBIDDEN) {
-            sessionKey.clear()
-            report(LiveSyncException.HttpFailure(status, null))
-            return TicketOutcome.None
         }
-        if (status != HTTP_OK) return TicketOutcome.Failed(LiveSyncException.HttpFailure(status, null))
-        val ticket =
-            try {
-                ((Json.parseToJsonElement(body.orEmpty()) as? JsonObject)?.get("ticket") as? JsonPrimitive)?.takeIf { it.isString }?.content
-            } catch (e: Exception) {
-                null
+    }
+
+    private suspend fun sendTicketRequest(key: String): Pair<Int, String?> {
+        val creds = vendCredentials()
+        configuration.validate(creds)
+        val headers = buildMap {
+            put("Content-Type", "application/json")
+            put("nlx-api-key", creds.apiKey)
+            put("nlx-session-key", key)
+            configuration.userAgent?.let { put("User-Agent", it) }
+        }
+        return send(HttpRequestSpec(configuration.reconnectTicketUrl(creds), headers, buildJsonObject { put("conversationId", configuration.conversationId) }.toString()))
+    }
+
+    // The service no longer takes this key: forget it, and connect without a ticket.
+    private suspend fun dropSessionKey(reason: LiveSyncException): TicketOutcome {
+        sessionKeys.clear()
+        report(reason)
+        return TicketOutcome.None
+    }
+
+    // A connection opened without a ticket is issued a key, pushed shortly after the socket opens. The
+    // service may refuse context posted before it arrives, so posts wait for it, unless this service has
+    // already shown it issues none.
+    private fun startKeyHoldIfNeeded() {
+        cancelKeyHold()
+        val wait = keyWait ?: return
+        if (connectionUsesTicket || sessionKeys.current != null || registry.expectsNoKey(configuration.apiHost, configuration.conversationId)) return
+        val hold = CompletableDeferred<Unit>()
+        val connection = connectionCount
+        keyHold = hold
+        keyHoldTimer =
+            scope.launch {
+                keyWaitSleeper.sleep(wait)
+                if (keyHold === hold && connectionCount == connection && isConnected && sessionKeys.current == null) {
+                    registry.noteNoKey(configuration.apiHost, configuration.conversationId)
+                }
+                if (keyHold === hold) keyHold = null
+                hold.complete(Unit)
             }
-        return if (ticket != null && LiveSyncSessionKey.isWellFormed(ticket)) TicketOutcome.Ticket(ticket) else TicketOutcome.Failed(LiveSyncException.SocketFailure("the reconnect ticket response was malformed"))
+    }
+
+    private fun cancelKeyHold() {
+        keyHoldTimer?.cancel()
+        keyHoldTimer = null
+        keyHold?.complete(Unit)
+        keyHold = null
     }
 
     /**
      * Handles the server's `liveSyncSessionKey` frame — not a command, so it never reaches dispatch.
-     * Returns whether [text] was one. A key for another conversation, or not 43 base64url characters, is ignored.
+     * Returns whether [text] was one. A key for another conversation, a malformed one, or one after
+     * [teardown] is ignored.
      */
     private suspend fun consumeSessionKey(text: String): Boolean {
         if (!text.contains(SESSION_KEY_CLASSIFICATION)) return false
@@ -772,7 +965,10 @@ public class LiveSyncClient internal constructor(
         fun string(key: String) = (envelope[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (string("classification") != SESSION_KEY_CLASSIFICATION) return false
         val key = string("sessionKey")
-        if (key != null && string("conversationId") == configuration.conversationId && LiveSyncSessionKey.isWellFormed(key)) sessionKey.put(key)
+        if (tornDown || key == null || string("conversationId") != configuration.conversationId || !LiveSyncSessionKey.isWellFormed(key)) return true
+        sessionKeys.put(key)
+        registry.noteKey(configuration.apiHost)
+        cancelKeyHold()
         return true
     }
 
@@ -832,8 +1028,11 @@ public class LiveSyncClient internal constructor(
             }
         }
 
-    private suspend fun sendPendingContext() {
+    private suspend fun sendPendingContext(connection: Int = connectionCount) {
         if (!hasContextToSend || !consentAllowsPosting()) return
+        keyHold?.await()
+        // A post for a connection that ended is dropped: the context is replayed on the next.
+        if (connection != connectionCount || !isConnected || tornDown) return
         try {
             postContext()
         } catch (e: LiveSyncException) {
@@ -862,13 +1061,22 @@ public class LiveSyncClient internal constructor(
         val headers = buildMap {
             put("Content-Type", "application/json")
             put("nlx-api-key", creds.apiKey)
-            sessionKey.get()?.let { put("nlx-session-key", it) }
+            sessionKeys.get()?.let { put("nlx-session-key", it) }
             configuration.userAgent?.let { put("User-Agent", it) }
         }
         return HttpRequestSpec(configuration.contextUrl(creds), headers, contextRequestBody())
     }
 
-    internal suspend fun postContext(): Unit =
+    internal suspend fun postContext() {
+        keyHold?.let { hold ->
+            hold.await()
+            // The connection ended while the post waited for its key: the context is replayed on the next.
+            if (!isConnected) return
+        }
+        postContextLocked()
+    }
+
+    private suspend fun postContextLocked(): Unit =
         posting.withLock {
             // A post that consent stopped is not a success: nothing was sent to go stale.
             if (!postContextNow()) return@withLock
@@ -878,8 +1086,10 @@ public class LiveSyncClient internal constructor(
 
     /** Whether the context was posted: `false` when consent changed during the vend. */
     private suspend fun postContextNow(): Boolean {
+        // A 403 on a post sent before the key arrived is sent again with the key, without an API-key refresh.
+        val sentKey = sessionKeys.current
         val (status, body) =
-            sendRefreshingOnce {
+            sendRefreshingOnce(refresh = { sentKey != null || sessionKeys.current == null }) {
                 val request = makeContextRequest()
                 // The vend can take a while: a denial that landed meanwhile still stops this post.
                 if (consent != ConsentDecision.GRANTED) null else request
@@ -893,10 +1103,13 @@ public class LiveSyncClient internal constructor(
      * conversation with the same 403, so a 403 refreshes the API key once and posts again, and a second 403
      * is returned as it is: one request never refreshes twice. Returns `null` when [build] sent nothing.
      */
-    private suspend fun sendRefreshingOnce(build: suspend () -> HttpRequestSpec?): Pair<Int, String?>? {
+    private suspend fun sendRefreshingOnce(
+        refresh: () -> Boolean = { true },
+        build: suspend () -> HttpRequestSpec?,
+    ): Pair<Int, String?>? {
         var response = send(build() ?: return null)
         if (response.first == FORBIDDEN) {
-            credentials.invalidateLiveSyncCredentials()
+            if (refresh()) credentials.invalidateLiveSyncCredentials()
             response = send(build() ?: return null)
         }
         return response
@@ -1159,6 +1372,14 @@ public class LiveSyncClient internal constructor(
         private const val UNAUTHORIZED = 401
         private const val FORBIDDEN = 403
         private const val HTTP_OK = 200
+        private const val BAD_REQUEST = 400
+        private const val NOT_FOUND = 404
+
+        /** After the first refresh, a still-refused handshake refreshes the API key on every this-many-th refusal. */
+        internal const val REFUSALS_PER_REFRESH = 5
+
+        /** How long a fresh connection waits for its key. The service pushes it shortly after the socket opens, retrying for about two seconds. */
+        internal val KEY_WAIT: Duration = 2500.milliseconds
         private const val SESSION_KEY_CLASSIFICATION = "liveSyncSessionKey"
     }
 }
