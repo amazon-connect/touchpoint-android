@@ -21,6 +21,15 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
   reconnects with a single-use ticket from `.../reconnect-ticket`. Pass `sessionKeyStore =
   AndroidStores.secureStore(context)` to keep the key across a relaunch; without it the key is held
   in memory only. `teardown()` deletes it.
+  - A fresh connection's context posts wait up to 2.5 s for the key, so the first post carries it.
+    After two conversations got no key from a service, later connections to it don't wait.
+  - One client runs a contact at a time in the process: connecting one stops any other for the same
+    contact, which reports `InvalidConfiguration` and stays stopped while the newer one runs. Every
+    client for a contact shares its key.
+  - `LiveSyncClient.sessionKey` reads the key, for a Live Sync Script step an app posts itself.
+  - A ticket refused after an API-key refresh, two 404s in a row, or an answer unreadable twice drops
+    the key; a 401, throttling, server errors and network failures keep it and back off.
+  - The stored key is one item per contact, read back for up to 7 days.
 
 ### Changed
 
@@ -36,7 +45,9 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
 - `end()` while a start's credentials resolve ends it: the session is `Ended`, the contact those
   credentials name is never connected, and the start throws `InvalidConfiguration`.
 - Live Sync: a 403 refreshes the API key at most once per request (context post, reconnect ticket,
-  socket handshake) and retries once; a second 403 is reported without another refresh.
+  socket handshake) and retries once. A refused handshake then backs off, refreshing again on every
+  fifth refusal until a socket opens. A context post refused because the key arrived while it was on
+  its way is sent again with the key, without a refresh.
 
 ## [0.1.1] - 2026-11-11
 
