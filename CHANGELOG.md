@@ -5,6 +5,8 @@ All notable changes to the Amazon Connect Customer Touchpoint SDK for Android. T
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
 ### Added
 
 - `TouchpointSession.startChat(credentials)` and `startVoice(credentials)` start a contact the app
